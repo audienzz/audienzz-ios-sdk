@@ -333,4 +333,43 @@ final class RemoteBannerDeliverySettingsTests: AudienzzLifecycleTestCase {
         XCTAssertFalse(banner() === first)
         XCTAssertNotNil(banner()?.distanceObserver)
     }
+
+    // MARK: - Scroll-aware loading (backend only, off by default)
+
+    func testScrollAwareLoadingIsOffUnlessTheAdConfigTurnsItOn() throws {
+        let view = AURemoteConfigBannerView(adConfigId: "x")
+        let plain = try Self.decodeConfig(#"{"adType": "banner"}"#)
+        XCTAssertFalse(view.resolvedScrollAwareLoading(for: plain))
+        XCTAssertEqual(view.resolvedScrollMinDwellMillis(for: plain), 1_000)
+        let on = try Self.decodeConfig(#"{"adType": "banner", "scrollAwareLoading": true, "scrollMinDwellMs": 1500}"#)
+        XCTAssertTrue(view.resolvedScrollAwareLoading(for: on))
+        XCTAssertEqual(view.resolvedScrollMinDwellMillis(for: on), 1_500)
+        let zero = try Self.decodeConfig(#"{"adType": "banner", "scrollMinDwellMs": 0}"#)
+        XCTAssertEqual(view.resolvedScrollMinDwellMillis(for: zero), 1_000, "a non-positive dwell falls back")
+    }
+
+    func testScrollAwareSettingsSurviveTheLocalCache() throws {
+        let decoded = try Self.decodeConfig(#"{"adType": "banner", "scrollAwareLoading": true, "scrollMinDwellMs": 1200}"#)
+        let cached = try JSONDecoder().decode(RemoteAdConfiguration.self, from: JSONEncoder().encode(decoded))
+        XCTAssertEqual(cached.config.scrollAwareLoading, true)
+        XCTAssertEqual(cached.config.scrollMinDwellMs, 1200)
+    }
+
+    func testScrollAwareSettingsReachTheBuiltBannerAndAChangeReplacesIt() throws {
+        let off = try Self.decodeConfig(#"{"adType": "banner"}"#)
+        AudienzzRemoteConfig.shared.setAdUnitConfigsForTesting([off])
+        let view = AURemoteConfigBannerView(adConfigId: "x")
+        let size = CGSize(width: 320, height: 50)
+        view.load(in: container, size: size, rootViewController: host)
+        let first = try XCTUnwrap(banner())
+        XCTAssertFalse(first.scrollAwareLoading)
+
+        let on = try Self.decodeConfig(#"{"adType": "banner", "scrollAwareLoading": true, "scrollMinDwellMs": 800}"#)
+        AudienzzRemoteConfig.shared.setAdUnitConfigsForTesting([on])
+        view.load(in: container, size: size, rootViewController: host)
+        let second = try XCTUnwrap(banner())
+        XCTAssertFalse(second === first, "a changed setting must not be coalesced into the old banner")
+        XCTAssertTrue(second.scrollAwareLoading)
+        XCTAssertEqual(second.scrollMinDwellMillis, 800)
+    }
 }

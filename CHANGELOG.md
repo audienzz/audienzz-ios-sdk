@@ -76,6 +76,15 @@
 - **Removing global targeting now reaches Prebid.** Removing the last `addGlobalTargeting` key, or
   `clearGlobalTargeting`, left the previous `app.content.keywords` in every later bid request.
 
+- New: scroll-aware loading for lazy banners, off by default (ad config `scrollAwareLoading`,
+  `scrollMinDwellMs`; `AUBannerView.scrollAwareLoading` / `scrollMinDwellMillis` for hand-built
+  banners). While the reader scrolls past a slot too fast for it to become viewable, no auction
+  starts for it (first load, page replacement or refresh); it is re-evaluated when scrolling slows
+  down or stops. A request whose slot left the prefetch margin before Prebid answered is dropped
+  before GAM is asked, so it never becomes an unrendered GAM response. New
+  `setHostMotionState(hold:inZone:)` lets the Flutter / React Native bridges report scrolling the
+  native view cannot see. Diagnostics: `AUDZ load hold|release|drop`.
+
 ## 0.4.8
 
 - **Half the visibility work while scrolling.** Every banner re-evaluated its visibility twice per

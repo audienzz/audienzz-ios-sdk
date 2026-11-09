@@ -51,6 +51,12 @@ internal enum AURefreshBlockReason: String, CaseIterable {
     /// single shared reason released a host pause it knew nothing about, and the covered banner
     /// immediately bought another ad.
     case hostReportedHidden
+
+    /// Scroll-aware loading: the reader is scrolling past this banner too fast for it to become
+    /// viewable on this pass (see ``AUScrollMotionPolicy``). Unlike the visibility reasons it is NOT
+    /// exempt for a first load — holding the first load during a fling is the point. Cleared when
+    /// the scroll slows down or stops, which re-evaluates the slot.
+    case fastScroll
 }
 
 /// Why a request is being issued. Carried through the request lifecycle for logging and analytics,

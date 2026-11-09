@@ -49,6 +49,14 @@ public struct RemoteAdConfiguration: Codable {
         /// "back" for ``refreshOnReturnMinSeconds``: `0` means on screen. A non-negative number, else
         /// `nil`, and then the effective prefetch distance applies. Read leniently.
         public let refreshOnReturnDistancePt: Int?
+        /// Scroll-aware loading: hold requests while the reader scrolls past the slot too fast to
+        /// see it, and drop a request whose slot left the prefetch zone before GAM is asked. Lazy
+        /// banners only. `nil` falls back to off
+        /// (see `AURemoteConfigBannerView.defaultScrollAwareLoading`).
+        public let scrollAwareLoading: Bool?
+        /// Minimum time (ms) the slot must be able to stay on screen to be worth a request while
+        /// scroll-aware loading is on. `nil` falls back to 1000.
+        public let scrollMinDwellMs: Int?
 
         /// Explicit so the one backend key is used for decoding AND for the local cache, which
         /// re-encodes this struct. iOS alone read `prefetchDistancePt`, so a margin the backend
@@ -57,6 +65,7 @@ public struct RemoteAdConfiguration: Codable {
             case adType, refreshTimeSeconds, lazyLoad, stickyMaxHeight, stickyTopOffset
             case preloadDistancePages, refreshOnBack
             case resizeToPrebidCreative
+            case scrollAwareLoading, scrollMinDwellMs
             case prefetchDistancePt = "prefetchDistanceDp"
             case clearDistancePt = "clearDistanceDp"
             case refreshOnReturnMinSeconds
@@ -85,6 +94,8 @@ public struct RemoteAdConfiguration: Codable {
             refreshOnReturnMinSeconds = Self.lenientNonNegative(container, .refreshOnReturnMinSeconds)
             refreshOnReturnDistancePt = Self.lenientNonNegative(container, .refreshOnReturnDistancePt)
                 .map { Int($0) }
+            scrollAwareLoading = (try? container.decodeIfPresent(Bool.self, forKey: .scrollAwareLoading)) ?? nil
+            scrollMinDwellMs = (try? container.decodeIfPresent(Int.self, forKey: .scrollMinDwellMs)) ?? nil
         }
 
         /// A finite, non-negative JSON number; anything else (absent, null, negative, a string, a

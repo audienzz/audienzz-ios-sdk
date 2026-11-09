@@ -91,7 +91,8 @@ public class VisibleView: UIView {
     ///   (`UITableView.prefetchDataSource` / `UICollectionView.isPrefetchingEnabled`).
     public var prefetchMarginPoints: CGFloat = 200
 
-    /// Tracks whether `onEnteredPrefetchZone()` has already fired. One-shot per view lifetime.
+    /// Tracks whether `onEnteredPrefetchZone()` has already fired. One-shot per view lifetime,
+    /// unless scroll-aware loading re-arms it (see ``rearmPrefetchZone()``).
     private var hasFiredPrefetchZone: Bool = false
 
     // MARK: - Distance to the visible area
@@ -104,6 +105,41 @@ public class VisibleView: UIView {
     /// Computed inside the existing evaluation, so it adds no observation and no evaluation of its
     /// own (one per scroll position still holds), and costs nothing while `nil`.
     internal var distanceObserver: ((CGFloat) -> Void)?
+    // MARK: - Scroll-aware loading
+
+    /// Fed with this view's window position on every geometry check, when scroll-aware loading is
+    /// on. Sampled before the prefetch zone is evaluated, so a slot reaching the zone mid-fling is
+    /// already held when its trigger fires.
+    internal var scrollMotionTracker: AUScrollMotionTracker?
+
+    /// The nearest scrolling ancestor, for its deceleration rate.
+    private weak var nearestScrollView: UIScrollView?
+
+    /// Whether the view is within ``prefetchMarginPoints`` of the viewport right now, from current
+    /// geometry. `false` when it is not in a window.
+    internal func isWithinPrefetchZoneNow() -> Bool {
+        guard let window else { return false }
+        let frameInWindow = window.convert(bounds, from: self)
+        guard frameInWindow.width > 0, frameInWindow.height > 0 else { return false }
+        return isWithinPrefetchZone(
+            frameInWindow: frameInWindow,
+            window: window,
+            expandedBounds: window.bounds.insetBy(dx: -prefetchMarginPoints, dy: -prefetchMarginPoints)
+        )
+    }
+
+    /// Lets ``onEnteredPrefetchZone()`` fire again and re-checks at once, so a first load that was
+    /// held or dropped while the trigger was spent starts as soon as the slot is in range — rather
+    /// than only once 20% of it is on screen.
+    internal func rearmPrefetchZone() {
+        hasFiredPrefetchZone = false
+        if isEvaluatingVisibility {
+            // Re-entered from a hook of the evaluation in progress, which would ignore a nested one.
+            DispatchQueue.main.async { [weak self] in self?.checkIfFrameIsVisible() }
+        } else {
+            checkIfFrameIsVisible()
+        }
+    }
 
     // MARK: - Lifecycle
 
@@ -195,6 +231,7 @@ public class VisibleView: UIView {
         observeConcealment(of: self)
         guard let superviews = self.getAllSuperviews() else { return }
 
+        nearestScrollView = superviews.lazy.compactMap { $0 as? UIScrollView }.first
         for superview in superviews {
             if let scrollView = superview as? UIScrollView {
                 observeScrolling(of: scrollView)
@@ -413,6 +450,14 @@ public class VisibleView: UIView {
         let distance = distanceObserver == nil
             ? nil : distanceToVisibleArea(frameInWindow: frameInWindow, window: window)
         defer { if let distance { distanceObserver?(distance) } }
+
+        scrollMotionTracker?.sample(
+            slotTop: frameInWindow.minY,
+            slotHeight: frameInWindow.height,
+            viewport: window.bounds.minY...window.bounds.maxY,
+            decelerationRate: nearestScrollView?.decelerationRate.rawValue
+                ?? UIScrollView.DecelerationRate.normal.rawValue
+        )
 
         // Prefetch zone — fires once when the view is within prefetchMarginPoints of the viewport.
         if !hasFiredPrefetchZone {

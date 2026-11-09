@@ -433,6 +433,43 @@ Sizing follows the ad config too: `config.resizeToPrebidCreative` (default `true
 
 > **Default is lazy.** A remote-config banner waits until the slot comes within the prefetch margin. This is deliberate: a publisher who builds several below-fold placements on entering an article would otherwise buy fills the reader may never approach, and an unrendered fill cannot become an impression. Set `lazyLoad: false` on the ad config for slots that are always on screen.
 
+#### Scroll-aware loading
+
+> Requires an iOS SDK newer than `0.4.8` (not released yet). Off by default.
+
+A lazy banner normally starts its auction as soon as it enters the prefetch margin, however fast
+the reader is moving. With scroll-aware loading on:
+
+- **No auction while the reader flings past the slot.** If the slot moves faster than
+  `(viewport height + slot height) / minimum dwell` (about 1100 pt/s for an 844 pt screen, a
+  250 pt slot and the default 1 s dwell), its first load, page replacement and refresh are held.
+  Normal reading speed (under 400 pt/s) never holds, and a fling that will come to rest with the
+  slot on screen (projected with the scroll view's deceleration rate) is not held either. The slot
+  is re-evaluated when scrolling slows down or stops.
+- **No auction for a slot outside the prefetch margin.**
+- **A request whose slot left the prefetch margin before Prebid answered is dropped before GAM is
+  asked**, and the slot loads afresh if it comes back. A creative GAM already delivered is never
+  discarded.
+
+Remote-config banners take it from the ad config only:
+
+| Setting | Ad config field (`config`) | Default |
+|---|---|---|
+| Scroll-aware loading | `scrollAwareLoading` | `false` |
+| Minimum dwell | `scrollMinDwellMs` | `1000` ms |
+
+Hand-built banners opt in before `createAd`:
+
+```swift
+bannerView.scrollAwareLoading = true
+bannerView.scrollMinDwellMillis = 1_000 // optional
+bannerView.createAd(with: request, gamBanner: gamBanner)
+```
+
+Bridges whose scrolling native geometry cannot see (Flutter) report the motion themselves through
+`setHostMotionState(hold:inZone:)`. With diagnostics on, look for `AUDZ load hold`,
+`AUDZ load release` and `AUDZ load drop`.
+
 ## Smart Refresh
 
 > Eligible-time refresh requires iOS SDK `0.4.3` or newer.
