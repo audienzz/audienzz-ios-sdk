@@ -72,6 +72,27 @@ The SDK never prompts for ATT. Like `au_sdk`, the key is the SDK's: a publisher 
 same name is replaced, or removed while the answer is unknown. Define the key in Ad Manager as
 reportable (values `true` / `false`) to break reports down by it.
 
+## `au_own` (own campaigns)
+
+Publisher self-bookings and other own campaigns (Xandr line items with priority >= 17, or
+roadblocks) bid at a price of zero, so Prebid sends `hb_pb=0.00` and the 0.00 Prebid line item
+loses to AdX in GAM. When the winning Prebid bid is a zero-price Xandr (`appnexus`) bid whose
+creative is on the mediation-excluded list, the SDK adds `au_own=1` to the GAM request; a GAM
+sponsorship line item targeting `au_own=1` (with `hb_size` creative targeting and the Prebid
+Universal Creative) then serves it above AdX. All `hb_*` keys are left as Prebid set them.
+
+- The list is the one htag uses for `excludedMediations.creativeIds`:
+  `GET https://api.adnz.co/api/ws-appnexus-proxy/creatives/mediation-excluded` (JSON array of Xandr
+  creative ids, global). Fetched at SDK configuration and refreshed every 30 minutes in the
+  background (5 minutes after a failure), cached on disk.
+- Stock Prebid iOS does not expose the winning creative id on the original API, so it is read from the bid's Prebid cache entry
+  (`https://{hb_cache_host}{hb_cache_path}?uuid={hb_cache_id}` → `{"adm", "crid"}`). The lookup is made only for a zero-price
+  Xandr win and is bounded at 1 s; on timeout or error the request goes to GAM without the key.
+- Like `au_sdk`, the key is the SDK's: a publisher value is removed, and every request without an
+  own-campaign win has it cleared.
+- Banners only (`AUBannerView` and everything built on it). Interstitials and rewarded ads do not
+  send it.
+
 ## Publisher key-values and the SDK's, side by side
 
 The SDK preserves publisher key-values outside its reserved names, and a publisher can never remove or override the
@@ -84,7 +105,7 @@ Every auction's GAM request is assembled from three layers, later ones winning a
    `AdManagerAdRequest.Builder` (Android) passed to the ad.
 2. **Global targeting** — `addGlobalTargeting` (iOS `AUTargeting`, Android
    `AudienzzTargetingParams`, and the React Native / Flutter `Targeting` APIs, which forward to them).
-3. **The SDK's keys** — `au_sdk`, `isIFAavailable` (iOS), `au_page_seq`, `au_slot`, `hb_refresh_count` and any reserved
+3. **The SDK's keys** — `au_sdk`, `isIFAavailable` (iOS), `au_own`, `au_page_seq`, `au_slot`, `hb_refresh_count` and any reserved
    bridge keys. `removeGlobalTargeting` / `clearGlobalTargeting` cannot remove them, and a publisher
    key of the same name is replaced (or removed for interstitial `au_slot`).
 

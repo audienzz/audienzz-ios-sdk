@@ -624,14 +624,24 @@ extension AUBannerView {
                 creativeId: creativeId
             )
             self.isInitialAutorefresh = false
-            self.startGoogleLoad(gamRequest, auction: generationAtRequest, refresh: refreshGeneration)
+            // A zero-price own campaign (publisher self-booking) gets au_own=1 so GAM can serve it
+            // above AdX. Its creative id has to be read from the Prebid cache, so this can wait up
+            // to AUOwnCampaigns.lookupTimeout; every other auction continues synchronously.
+            AUOwnCampaigns.shared.resolve(targeting: rawTargeting) { [weak self] ownCampaign in
+                guard let self, self.adUnit != nil,
+                      generationAtRequest == self.auctionGeneration, self.screenActive else { return }
+                self.startGoogleLoad(gamRequest, auction: generationAtRequest, refresh: refreshGeneration,
+                                     ownCampaign: ownCampaign)
+            }
         }
         return true
     }
 
     /// Hands the request to GAM. Shared by the Prebid completion and the GAM-only path, so both
     /// arm the same load watchdog and tie Google's callbacks to the same auction and page.
-    private func startGoogleLoad(_ gamRequest: AdManagerRequest, auction: Int, refresh: Int) {
+    private func startGoogleLoad(_ gamRequest: AdManagerRequest, auction: Int, refresh: Int,
+                                 ownCampaign: Bool = false) {
+        AUOwnCampaigns.apply(ownCampaign, to: gamRequest)
         let load = GoogleLoad(auction: auction, refresh: refresh)
         googleLoad = load
         googleEventPageGeneration = creativePageGeneration
