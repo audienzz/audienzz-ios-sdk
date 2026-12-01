@@ -27,7 +27,14 @@ public class AudienzzRemoteConfig: NSObject {
     private(set) var publisherConfig: RemotePublisherConfiguration? {
         didSet { AUAnalyticsBatchSettings.shared.applyBackendConfig(publisherConfig?.analyticsBatchSize) }
     }
-    private(set) var adUnitConfigs: [RemoteAdConfiguration]?
+    /// Posts ``Notification.Name.auAdUnitConfigsDidChange`` on the main thread, so a view that was
+    /// set up before the first config arrived (an anchor attached at launch) can load then.
+    private(set) var adUnitConfigs: [RemoteAdConfiguration]? {
+        didSet {
+            let post = { NotificationCenter.default.post(name: .auAdUnitConfigsDidChange, object: self) }
+            if Thread.isMainThread { post() } else { DispatchQueue.main.async(execute: post) }
+        }
+    }
 
     private override init() {
         // Load cached configs synchronously so remoteConfig(for:) returns values
@@ -118,4 +125,9 @@ public class AudienzzRemoteConfig: NSObject {
         let remote = remoteConfig(for: adConfigId)?.config.stickyTopOffset
         return remote.map { CGFloat($0) } ?? 0
     }
+}
+
+extension Notification.Name {
+    /// The ad-unit configs were replaced (fetch, cache fallback). Posted on the main thread.
+    static let auAdUnitConfigsDidChange = Notification.Name("AUAdUnitConfigsDidChange")
 }

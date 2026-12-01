@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **Anchor ads: `AUAnchoredBannerView`.** A remote-config banner docked to the bottom (or top)
+  safe-area edge. `attach(to:)` adds it to a view controller and grows the host's
+  `additionalSafeAreaInsets` by the banner height, so content laid out against the safe area is not
+  covered; `detach()` gives it back. It follows the system inset (home indicator, tab bar,
+  rotation), keeps the ad inside the horizontal safe area, reloads for a new width, and waits for
+  the remote config if attached before it arrives. Optional tab outside the ad: `controlStyle`
+  `.collapse` (refresh paused while collapsed) or `.close` (hidden for this ad config for the rest
+  of the app session). If the first request of an attach comes back empty, the bar and inset go
+  away until a refresh fills it. Colors via `appearance` (light/dark). Banners are page-scoped, so
+  attach it per screen after that screen's `pageImpression`.
+- **`adaptiveBannerConfig.type = ANCHORED` is honoured.** It was treated like `INLINE`; it now
+  requests Google's large anchored adaptive size. The anchored size is also sent to GAM: the request
+  carried only the fixed `gamConfig.adSizes` (`validAdSizes`), so the adaptive size never reached
+  the ad server, with or without Prebid. Anchored now sends `[anchored size] + gamConfig.adSizes`,
+  or the anchored size alone with `includeReservationSizes: false`. Inline adaptive is unchanged.
+- **Collapsible banners:** `AURemoteConfigBannerView.collapsiblePlacement` (`"bottom"` / `"top"`)
+  adds Google's `collapsible` extras, with one `collapsible_request_id` per load so refreshes stay
+  collapsed. Google demand only; with it on, the anchor's own collapse tab is not shown.
+- `RemoteAdConfiguration.anchorConfig` (`position`, `control`, `collapsible`,
+  `colors.{background,hairline,tab,icon}.{light,dark}`) is decoded leniently and applied by
+  `AUAnchoredBannerView`; values the app sets win. The backend does not send it yet.
+
 ## 0.4.8
 
 - **Half the visibility work while scrolling.** Every banner re-evaluated its visibility twice per
