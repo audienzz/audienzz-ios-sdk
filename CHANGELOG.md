@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+- **Clear distance** (`config.clearDistanceDp`, remote-config banners). A slot that gets farther
+  than this from the visible area loses its ad: the banner and its GAM view are destroyed, which
+  ends OMID measurement on a creative nobody can see, and a fresh, unloaded banner takes its place at
+  the same size, so the page does not move. Nothing is requested until the slot is back within the
+  prefetch distance; that auction continues the slot (`is_refresh=true`, `slot_reload=1`, the same
+  `au_slot`, `hb_refresh_count` counting on). Publishers that unmounted ad views off screen to stop
+  OMID can keep them mounted instead, without a new slot and a first-load request on every return.
+  Must be greater than the prefetch and the return distance, else it is ignored
+  (`AUDZ slot config-invalid`).
+- **Refresh on return** (`config.refreshOnReturnMinSeconds`, `config.refreshOnReturnDistanceDp`).
+  A slot that still shows its ad refreshes when it comes back within the return distance, if the ad
+  is at least that many seconds old. The return distance defaults to the prefetch distance; with
+  `0` the slot has to be back on screen (refresh-eligible) for 1 s without interruption, so a slot
+  scrolled past is not refreshed. Above `0` the refresh starts where the slot came back, off screen.
+  The ad stays until its replacement arrives, the periodic interval restarts, and a slot's first
+  approach is not a return. Slots without a fill keep their own retry and refresh behaviour.
+- Both are off in `AUGalleryAds` and for eager placements (`lazyLoad: false`, e.g. anchor or sticky
+  slots), and cost nothing when not configured. New fields are read leniently: a non-negative number,
+  anything else is off. Diagnostics: `AUDZ slot clear|returnRefresh|returnSkip`.
+- **Breaking default: `prefetchDistanceDp: null` now means no prefetch** (the slot loads when it
+  enters the viewport); it used to mean a hidden 200 pt. The backend migrates existing `null`
+  placements to an explicit 200 before this version is used.
+
 ## 0.4.8
 
 - **Half the visibility work while scrolling.** Every banner re-evaluated its visibility twice per

@@ -66,13 +66,81 @@ extension AUBannerView {
     override func onRefreshBecameEligible() {
         guard smartRefresh else { return }
         clearViewportBlock()
+        if returnDwellPending { startReturnDwell() }
     }
 
     /// Smart-refresh PAUSE. Fires when the ad leaves the eligible zone (top edge clipped by
     /// ≥1pt, or >50% off the bottom).
     override func onRefreshBecameIneligible() {
+        cancelReturnDwell()
         guard smartRefresh else { return }
         refreshController.block(.notVisible)
+    }
+
+    // MARK: - Refresh on return
+
+    /// The owner saw the slot come back within its return distance. Above 0 the refresh is decided
+    /// now; at 0 the slot has to stay refresh-eligible for ``returnDwellSeconds`` first, so a slot
+    /// scrolled past is not refreshed.
+    @nonobjc func slotReturned() {
+        guard returnRefreshMinSeconds != nil else { return }
+        if returnRefreshOffscreen {
+            refreshOnReturn()
+            return
+        }
+        returnDwellPending = true
+        if isViewRefreshEligible { startReturnDwell() }
+    }
+
+    private func startReturnDwell() {
+        guard returnDwell == nil else { return }
+        let dwell = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.returnDwell = nil
+            self.refreshVisibilityNow()
+            guard self.isViewRefreshEligible, self.returnDwellPending else { return }
+            self.returnDwellPending = false
+            self.refreshOnReturn()
+        }
+        returnDwell = dwell
+        DispatchQueue.main.asyncAfter(deadline: .now() + returnDwellSeconds, execute: dwell)
+    }
+
+    /// Scrolling the slot away again before the dwell ends cancels it; the return stays pending, so
+    /// the next time the slot is eligible the dwell starts over.
+    func cancelReturnDwell() {
+        returnDwell?.cancel()
+        returnDwell = nil
+    }
+
+    /// Starts a `.returnRefresh` auction if the slot shows a creative at least
+    /// ``returnRefreshMinSeconds`` old and nothing else owns the slot right now. The creative stays
+    /// on screen until its replacement arrives (no blanking); the new auction restarts the periodic
+    /// interval. Returns whether an auction started.
+    @nonobjc @discardableResult
+    func refreshOnReturn() -> Bool {
+        guard let minSeconds = returnRefreshMinSeconds else { return false }
+        let ageMs = creativeLoadedAt.map { Int((uptime() - $0) * 1000) }
+        let label = tracePlacement ?? configId
+        func skip(_ reason: String) -> Bool {
+            AUDiagnostics.log("slot", "returnSkip", [("slot", label), ("reason", reason), ("ageMs", ageMs)])
+            return false
+        }
+        // Only a filled slot: a slot whose loads failed keeps its own retry and refresh behaviour.
+        guard showsCreative, let ageMs else { return skip("no-creative") }
+        guard screenActive, !refreshController.isDestroyed else { return skip("page-inactive") }
+        guard !holdPending else { return skip("hold") }
+        guard googleLoad == nil, !refreshController.hasRequestInFlight else { return skip("inflight") }
+        guard Double(ageMs) >= minSeconds * 1000 else { return skip("young") }
+        // Checked before retiring anything: a refused auction must not cost the slot its periodic
+        // refresh clock.
+        guard let request = gamRequest as? AdManagerRequest, canStartAuction(.returnRefresh) else {
+            return skip("blocked")
+        }
+        AUDiagnostics.log("slot", "returnRefresh", [("slot", label), ("ageMs", ageMs)])
+        // A pending periodic refresh or retry is retired: this auction replaces it.
+        retireCurrentAuction()
+        return fetchRequest(request, reason: .returnRefresh)
     }
 
     // MARK: - Public smart-refresh API (Flutter / external callers)
@@ -129,7 +197,8 @@ extension AUBannerView {
     private func retireCurrentAuction() {
         // Retiring an initial delivery before Google's accepted terminal callback must not
         // classify its replacement as a refresh. Completed loads retain their retry semantics.
-        if lastRefreshTime == nil { isInitialAutorefresh = true }
+        // A slot continued after a clear stays a reload: its slot has loaded before.
+        if lastRefreshTime == nil, !continuesSlot { isInitialAutorefresh = true }
         // Bump first so an auction already in flight is recognised as stale by its completion.
         auctionGeneration += 1
         refreshController.invalidatePending()
@@ -146,6 +215,9 @@ extension AUBannerView {
     /// runs. `screenActive` (set by the coordinator) and the `.pageInactive` block are what keep the
     /// viewport gate from resuming it in the meantime.
     func releaseForPage() {
+        // A return noticed before leaving does not carry over to the next visit.
+        returnDwellPending = false
+        cancelReturnDwell()
         if keepsAdAcrossPages && showsCreative {
             holdForPage()
             return
@@ -392,7 +464,10 @@ extension AUBannerView {
             // reason is exempt on the same terms as the native one: they are two ways of saying
             // the same thing, and splitting them must not quietly change when a Flutter or React
             // Native banner takes its first load.
-            reason != .firstLoad
+            // A return refresh with a return distance above 0 starts where the slot came back,
+            // which is off screen by design, on the same terms.
+            let mayStartOffscreen = reason == .firstLoad || (reason == .returnRefresh && returnRefreshOffscreen)
+            return !mayStartOffscreen
                 || ($0 != .detached && $0 != .notVisible && $0 != .hostReportedHidden)
         }
     }
@@ -428,7 +503,10 @@ extension AUBannerView {
             // A late result after the watchdog released the wait. When it is accepted, the creative
             // is on screen: without this a kept slot was reloaded on return while the bridge, told
             // a creative arrived, skipped rebuilding its view.
-            if received && acceptsGoogleEvents { showsCreative = true }
+            if received && acceptsGoogleEvents {
+                showsCreative = true
+                creativeLoadedAt = uptime()
+            }
             return acceptsGoogleEvents
         }
         googleLoadTimeout?.cancel()
@@ -442,6 +520,7 @@ extension AUBannerView {
             if received {
                 renderedDeliveryId = pendingDeliveryId
                 showsCreative = true
+                creativeLoadedAt = uptime()
             }
             lastRefreshTime = Date()
             refreshController.onRequestCompleted(generationAtRequest: load.refresh, success: !retryableFailure)

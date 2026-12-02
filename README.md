@@ -114,7 +114,8 @@ final class ArticleViewController: UIViewController {
 The call above implements step 3 too; do not report the same visit a second time from the router.
 Give the container a real width before loading; omit `size` for backend adaptive sizing. The SDK
 updates its height after creative sizing, so do not keep adding height constraints in callbacks.
-Lazy loading defaults to `true` with a `200pt` prefetch margin; both are backend-controlled.
+Lazy loading defaults to `true` with no prefetch margin unless the ad config sets
+`prefetchDistanceDp`; both are backend-controlled.
 
 With `gamConfig.includeFluid: true` in the ad config, the banner also requests GAM's fluid size
 (for example fluid GAM native styles) next to its fixed sizes; Prebid keeps its fixed sizes. A
@@ -402,7 +403,7 @@ collectionView.isPrefetchingEnabled = true
 
 #### React Native and other cross-platform hosts
 
-The saturation above applies to **native** `UITableView`/`UICollectionView` only. React Native's `FlatList` is JS-level windowing over a plain `RCTScrollView` — not a `UITableView` or `UICollectionView` — so the ad view is mounted well ahead of the viewport and the distance-based margin applies normally. There, `prefetchMarginPoints` is the effective lever, and the 200 pt default is usually what binds.
+The saturation above applies to **native** `UITableView`/`UICollectionView` only. React Native's `FlatList` is JS-level windowing over a plain `RCTScrollView` — not a `UITableView` or `UICollectionView` — so the ad view is mounted well ahead of the viewport and the distance-based margin applies normally. There, `prefetchMarginPoints` (for remote-config banners, the ad config's `prefetchDistanceDp`) is the effective lever.
 
 If raising it does not move the auction earlier, the ad component is not mounting early enough: raise the list's `windowSize` / `initialNumToRender` rather than the margin. Saturation does return if the list recycles native views (e.g. FlashList) or if `removeClippedSubviews` is enabled on iOS, where it is off by default.
 
@@ -413,9 +414,20 @@ If raising it does not move the auction earlier, the ad component is not mountin
 | Setting | Ad config field (`config`) | Default |
 |---|---|---|
 | Lazy loading | `lazyLoad` | `true` — the auction waits for the viewport |
-| Prefetch margin | `prefetchDistanceDp` | `200` pt |
+| Prefetch margin | `prefetchDistanceDp` | none (`0`) — the slot loads when it enters the viewport |
+| Clear distance | `clearDistanceDp` | off |
+| Refresh on return: minimum ad age (s) | `refreshOnReturnMinSeconds` | off |
+| Refresh on return: distance | `refreshOnReturnDistanceDp` | the prefetch distance |
 
-A refreshed ad config that changes either value replaces the banner on the next `load(...)` rather than coalescing into the old one.
+A refreshed ad config that changes any of these replaces the banner on the next `load(...)` rather than coalescing into the old one.
+
+> `prefetchDistanceDp: null` meant 200 pt before this version. Placements that rely on that are migrated to an explicit `200` in the backend.
+
+**Keep the ad view mounted.** Distances are measured from the slot to the visible area (the screen and every clipping scroll view above the slot, on both axes):
+
+- **Clear distance:** farther than this, the ad is destroyed (its GAM view goes, which ends OMID) and the slot keeps its size. When the slot comes back within the prefetch distance it auctions again as the same slot (`is_refresh=true`, same `au_slot`, `hb_refresh_count` counting on). Must be greater than the prefetch and the return distance, else it is ignored and `AUDZ slot config-invalid` is logged.
+- **Refresh on return:** a slot that still shows its ad and comes back within the return distance refreshes if the ad is at least `refreshOnReturnMinSeconds` old. Return distance `0` means back on screen (refresh-eligible) for 1 s without interruption; above `0` the refresh starts off screen. A slot's first approach is not a return, and a slot without a fill keeps its normal retries.
+- Both are off for eager placements (`lazyLoad: false`) and in `AUGalleryAds`. Example (prefetch early, clear far away, refresh each time the slot is back on screen after 10 s): `{"prefetchDistanceDp": 700, "clearDistanceDp": 2000, "refreshOnReturnMinSeconds": 10, "refreshOnReturnDistanceDp": 0}`.
 
 Sizing follows the ad config too: `config.resizeToPrebidCreative` (default `true`) sizes the banner to the Prebid creative when GAM served it in a creative of another size. For your own `AUBannerView`, set `resizeToPrebidCreative` before `createAd`.
 

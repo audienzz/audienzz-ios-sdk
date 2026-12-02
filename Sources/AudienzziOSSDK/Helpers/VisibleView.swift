@@ -94,6 +94,17 @@ public class VisibleView: UIView {
     /// Tracks whether `onEnteredPrefetchZone()` has already fired. One-shot per view lifetime.
     private var hasFiredPrefetchZone: Bool = false
 
+    // MARK: - Distance to the visible area
+
+    /// Opt-in: told the view's signed distance in points to the visible area on every visibility
+    /// evaluation (see ``distanceToVisibleArea(frameInWindow:window:)``). `.infinity` when the view
+    /// cannot be seen wherever it is (hidden, transparent, collapsed, a collapsed clipping ancestor,
+    /// out of the window).
+    ///
+    /// Computed inside the existing evaluation, so it adds no observation and no evaluation of its
+    /// own (one per scroll position still holds), and costs nothing while `nil`.
+    internal var distanceObserver: ((CGFloat) -> Void)?
+
     // MARK: - Lifecycle
 
     public override func didMoveToWindow() {
@@ -127,6 +138,7 @@ public class VisibleView: UIView {
                 onRefreshBecameIneligible()
             }
             removeAsSuperviewObserver()
+            distanceObserver?(.infinity)
         }
     }
 
@@ -387,6 +399,7 @@ public class VisibleView: UIView {
                 isRefreshEligible = false
                 onRefreshBecameIneligible()
             }
+            distanceObserver?(.infinity)
             return
         }
 
@@ -395,6 +408,11 @@ public class VisibleView: UIView {
         // to fall inside the screen, which a slot still scrolling towards the viewport does not.
         let unconcealed = unconcealedRectInWindow(frameInWindow: frameInWindow, window: window)
         let onScreen = onScreenRect(unconcealed: unconcealed, window: window)
+        // Measured now, reported after the transitions below so an observer sees this evaluation's
+        // verdicts. Only when someone listens.
+        let distance = distanceObserver == nil
+            ? nil : distanceToVisibleArea(frameInWindow: frameInWindow, window: window)
+        defer { if let distance { distanceObserver?(distance) } }
 
         // Prefetch zone — fires once when the view is within prefetchMarginPoints of the viewport.
         if !hasFiredPrefetchZone {
@@ -447,6 +465,34 @@ public class VisibleView: UIView {
             isRefreshEligible = false
             onRefreshBecameIneligible()
         }
+    }
+
+    /// Signed distance in points from the view to the area a user could see it in, the larger of the
+    /// two axes: `0` touching, negative overlapping, positive apart.
+    ///
+    /// The visible area is the window and every clipping ancestor, as for the prefetch zone with no
+    /// margin: the gap is measured to each of them and the largest wins, so a slot in a horizontal
+    /// pager is as far away as its page is to the side, and a pager below the fold is as far away
+    /// as the pager is. Concealed (hidden, transparent) or inside a collapsed clipper: `.infinity`.
+    internal func distanceToVisibleArea(frameInWindow: CGRect, window: UIWindow) -> CGFloat {
+        if isConcealed() { return .infinity }
+        var distance = Self.gap(from: frameInWindow, to: window.bounds)
+        var ancestor: UIView? = superview
+        while let current = ancestor, current !== window {
+            if current.clipsToBounds {
+                let bounds = current.bounds
+                if bounds.width <= 0 || bounds.height <= 0 { return .infinity }
+                distance = max(distance, Self.gap(from: frameInWindow, to: window.convert(bounds, from: current)))
+            }
+            ancestor = current.superview
+        }
+        return distance
+    }
+
+    private static func gap(from frame: CGRect, to area: CGRect) -> CGFloat {
+        let dy = max(area.minY - frame.maxY, frame.minY - area.maxY)
+        let dx = max(area.minX - frame.maxX, frame.minX - area.maxX)
+        return max(dx, dy)
     }
 
     /// Smart-refresh eligibility rule (asymmetric, directional):
