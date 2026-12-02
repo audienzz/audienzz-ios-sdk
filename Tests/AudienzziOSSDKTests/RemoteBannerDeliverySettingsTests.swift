@@ -303,13 +303,16 @@ final class RemoteBannerDeliverySettingsTests: AudienzzLifecycleTestCase {
                        "\(lines)")
     }
 
-    func testOffForGalleriesAndEagerPlacements() throws {
+    func testOffForGalleriesAndNoClearForEagerPlacements() throws {
         let both = #"{"adType": "banner", "clearDistanceDp": 2000, "refreshOnReturnMinSeconds": 10}"#
         XCTAssertNotNil(try settings(both), "control")
         XCTAssertNil(try settings(both, gallery: true), "a gallery has its own page logic")
-        XCTAssertNil(try settings(
-            #"{"adType": "banner", "lazyLoad": false, "clearDistanceDp": 2000, "refreshOnReturnMinSeconds": 10}"#),
-            "anchor and sticky placements are eager")
+
+        let eager = try XCTUnwrap(try settings(
+            #"{"adType": "banner", "lazyLoad": false, "clearDistanceDp": 2000, "refreshOnReturnMinSeconds": 10}"#))
+        XCTAssertNil(eager.clear, "an eager placement would have nothing to bring a cleared ad back")
+        XCTAssertEqual(eager.refreshOnReturnMinSeconds, 10, "refresh on return works without lazy loading")
+        XCTAssertNil(try settings(#"{"adType": "banner", "lazyLoad": false, "clearDistanceDp": 2000}"#))
     }
 
     func testAChangedClearDistanceReplacesTheBanner() throws {

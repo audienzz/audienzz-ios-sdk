@@ -106,8 +106,24 @@ extension AUBannerView {
         DispatchQueue.main.asyncAfter(deadline: .now() + returnDwellSeconds, execute: dwell)
     }
 
-    /// Scrolling the slot away again before the dwell ends cancels it; the return stays pending, so
-    /// the next time the slot is eligible the dwell starts over.
+    /// The slot left its return distance again. A return still waiting for its dwell (the slot was
+    /// never refresh-eligible long enough) is dropped, as on Android.
+    @nonobjc func slotLeftReturnDistance() {
+        guard returnDwellPending else { return }
+        returnDwellPending = false
+        cancelReturnDwell()
+        logReturnSkip("not-eligible")
+    }
+
+    private func logReturnSkip(_ reason: String) {
+        AUDiagnostics.log("slot", "returnSkip", [
+            ("slot", tracePlacement ?? configId), ("reason", reason),
+            ("ageMs", creativeLoadedAt.map { Int((uptime() - $0) * 1000) }),
+        ])
+    }
+
+    /// Becoming ineligible before the dwell ends cancels it; the return stays pending while the slot
+    /// is within the return distance, so the dwell starts over once it is eligible again.
     func cancelReturnDwell() {
         returnDwell?.cancel()
         returnDwell = nil
@@ -123,20 +139,21 @@ extension AUBannerView {
         let ageMs = creativeLoadedAt.map { Int((uptime() - $0) * 1000) }
         let label = tracePlacement ?? configId
         func skip(_ reason: String) -> Bool {
-            AUDiagnostics.log("slot", "returnSkip", [("slot", label), ("reason", reason), ("ageMs", ageMs)])
+            logReturnSkip(reason)
             return false
+        }
+        guard let request = gamRequest as? AdManagerRequest, !refreshController.isDestroyed else {
+            return skip("not-loaded")
         }
         // Only a filled slot: a slot whose loads failed keeps its own retry and refresh behaviour.
         guard showsCreative, let ageMs else { return skip("no-creative") }
-        guard screenActive, !refreshController.isDestroyed else { return skip("page-inactive") }
+        guard screenActive else { return skip("page-inactive") }
         guard !holdPending else { return skip("hold") }
         guard googleLoad == nil, !refreshController.hasRequestInFlight else { return skip("inflight") }
         guard Double(ageMs) >= minSeconds * 1000 else { return skip("young") }
         // Checked before retiring anything: a refused auction must not cost the slot its periodic
         // refresh clock.
-        guard let request = gamRequest as? AdManagerRequest, canStartAuction(.returnRefresh) else {
-            return skip("blocked")
-        }
+        guard canStartAuction(.returnRefresh) else { return skip("blocked") }
         AUDiagnostics.log("slot", "returnRefresh", [("slot", label), ("ageMs", ageMs)])
         // A pending periodic refresh or retry is retired: this auction replaces it.
         retireCurrentAuction()

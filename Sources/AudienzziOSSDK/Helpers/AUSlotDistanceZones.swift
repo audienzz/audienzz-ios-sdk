@@ -19,7 +19,8 @@ import CoreGraphics
 /// refresh-on-return features act on. Pure: no views, no clock, so it is tested on its own.
 ///
 /// Distances are signed points (see `VisibleView.distanceObserver`): negative while the slot
-/// overlaps the visible area, `.infinity` when it cannot be seen at all (hidden, detached).
+/// overlaps the visible area, `.infinity` when it cannot be seen at all (hidden, detached). An
+/// infinite distance is no information and changes nothing: a hidden slot was not scrolled away.
 internal struct AUSlotDistanceZones: Equatable {
 
     enum Edge: Equatable {
@@ -30,6 +31,8 @@ internal struct AUSlotDistanceZones: Equatable {
         /// beyond it. Its first approach is not a return: an ad prefetched below the fold and then
         /// scrolled to has not been away.
         case returned
+        /// The slot moved beyond the return distance again; a return still waiting no longer applies.
+        case leftReturn
     }
 
     private enum Position: Equatable {
@@ -58,15 +61,22 @@ internal struct AUSlotDistanceZones: Equatable {
         clearArmed = true
     }
 
+    /// A new creative is showing. Its own first approach is not a return either: a slot within the
+    /// return distance stays within, one away waits for its next first entry.
+    mutating func creativeLoaded() {
+        if position == .away { position = .approaching }
+    }
+
     /// Feeds one measurement; returns the edges it crosses, in order.
     mutating func update(distance: CGFloat) -> [Edge] {
-        guard !distance.isNaN else { return [] }
+        guard distance.isFinite else { return [] }
         var edges: [Edge] = []
         if distance <= returnDistance {
             if position == .away { edges.append(.returned) }
             position = .within
         } else if position == .within {
             position = .away
+            edges.append(.leftReturn)
         }
         if clearArmed, let clearDistance, distance > clearDistance {
             clearArmed = false

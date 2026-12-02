@@ -116,6 +116,61 @@ final class RefreshOnReturnTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(feed.googleRequests.count, 1, "refreshing an ad nobody has seen yet hurts viewability")
     }
 
+    func testACreativeLoadedWhileAwayWaitsForItsOwnFirstApproach() throws {
+        let banner = try loadedSlot()
+        feed.scroll(slotTopAt: -400)
+        // A new creative arrives while the slot is away.
+        age(banner, by: 60)
+        feed.scroll(slotTopAt: -500)
+
+        feed.scroll(slotTopAt: 300)
+        feed.settle(0.4)
+        XCTAssertEqual(feed.googleRequests.count, 1, "the new creative has not been seen yet")
+
+        feed.scroll(slotTopAt: -400)
+        feed.scroll(slotTopAt: 300)
+        feed.settle(0.4)
+        XCTAssertEqual(feed.googleRequests.count, 2, "control — its own return refreshes it")
+    }
+
+    func testAReturnThatNeverBecomesEligibleIsDropped() throws {
+        let banner = try loadedSlot()
+        age(banner, by: 30)
+        let height = banner.bounds.height
+        XCTAssertGreaterThan(height, 10)
+
+        feed.scroll(slotTopAt: -400)
+        feed.scroll(slotTopAt: -(height - 3))  // 3 pt peek: back, but not refresh-eligible
+        feed.settle(0.4)
+        XCTAssertEqual(feed.googleRequests.count, 1)
+        feed.scroll(slotTopAt: -400)
+
+        XCTAssertNotNil(line("AUDZ slot returnSkip slot=slot reason=not-eligible ageMs=30"), "\(lines)")
+        XCTAssertFalse(banner.returnDwellPending)
+    }
+
+    func testADestroyedBannerIsNotLoaded() throws {
+        let banner = try loadedSlot()
+        age(banner, by: 30)
+        banner.destroy()
+        XCTAssertFalse(banner.refreshOnReturn())
+        XCTAssertNotNil(line("AUDZ slot returnSkip slot=slot reason=not-loaded"), "\(lines)")
+    }
+
+    func testAnEagerPlacementRefreshesOnReturnToo() throws {
+        let banner = try loadedSlot(#"""
+        {"adType": "banner", "lazyLoad": false, "refreshOnReturnMinSeconds": 10,
+         "refreshOnReturnDistanceDp": 0, "clearDistanceDp": 2000}
+        """#)
+        age(banner, by: 11)
+        feed.scroll(slotTopAt: -2500)
+        feed.settle()
+        XCTAssertTrue(feed.banner === banner, "no clear without lazy loading")
+        feed.scroll(slotTopAt: 300)
+        feed.settle(0.4)
+        XCTAssertEqual(feed.googleRequests.count, 2)
+    }
+
     func testANoFillSlotKeepsItsOwnRetries() throws {
         let banner = try loadedSlot(filled: false)
         XCTAssertFalse(banner.showsCreative)

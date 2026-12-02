@@ -522,6 +522,7 @@ public class AURemoteConfigBannerView: VisibleView {
         // First: removing the banner below reports it detached, which is not a distance to act on.
         banner.distanceObserver = nil
         slotZones = nil
+        zonesCreativeLoadedAt = nil
         clearConfirmPending = false
         // destroy() stops the refresh controller and deregisters from the coordinator; the
         // removal takes only our own subview out of a container we do not own.
@@ -572,18 +573,21 @@ public class AURemoteConfigBannerView: VisibleView {
     }
 
     /// `nil` when neither feature is on. Both are off in gallery mode (which has its own page
-    /// logic) and for eager placements (`lazyLoad: false`, which is what anchor and sticky
-    /// placements use). A clear distance that is not beyond both the prefetch and the return
-    /// distance would clear a slot that is about to load or refresh, so it is ignored.
+    /// logic). A clear needs lazy loading: an eager placement (`lazyLoad: false`, what anchor and
+    /// sticky placements use) would be rebuilt with nothing to bring its ad back. A clear distance
+    /// that is not beyond both the prefetch and the return distance would clear a slot that is
+    /// about to load or refresh. Either way the clear distance is ignored (`config-invalid`), as on
+    /// Android. Refresh on return works for eager placements too.
     internal func resolvedSlotDistanceSettings(
         for remoteConfig: RemoteAdConfiguration, log: Bool = false
     ) -> SlotDistanceSettings? {
-        guard !galleryMode, resolvedLazyLoad(for: remoteConfig) else { return nil }
+        guard !galleryMode else { return nil }
         let config = remoteConfig.config
         let prefetch = max(0, resolvedPrefetchMarginPoints(for: remoteConfig))
         let returnDistance = config.refreshOnReturnDistancePt.map { CGFloat($0) } ?? prefetch
         var clear = config.clearDistancePt.map { CGFloat($0) }
-        if let value = clear, !(value > prefetch && value > returnDistance) {
+        if let value = clear,
+           !(resolvedLazyLoad(for: remoteConfig) && value > prefetch && value > returnDistance) {
             if log {
                 AUDiagnostics.log("slot", "config-invalid", [
                     ("slot", adConfigId), ("clearDistanceDp", Int(value)),
@@ -624,12 +628,19 @@ public class AURemoteConfigBannerView: VisibleView {
         // Something to clear once the slot has started loading: an auction or a creative. Not
         // while a clear waits for confirmation, which re-arms itself if it stands down.
         if banner.initialLoadRequested, !zones.clearArmed, !clearConfirmPending { zones.armClear() }
+        // Each creative's own first approach is not a return.
+        if banner.creativeLoadedAt != zonesCreativeLoadedAt {
+            zonesCreativeLoadedAt = banner.creativeLoadedAt
+            zones.creativeLoaded()
+        }
         let edges = zones.update(distance: distance)
         slotZones = zones
         for edge in edges {
             switch edge {
             case .returned:
                 banner.slotReturned()
+            case .leftReturn:
+                banner.slotLeftReturnDistance()
             case .exceededClear:
                 confirmClear(banner: banner, generation: generation)
             }
@@ -642,6 +653,8 @@ public class AURemoteConfigBannerView: VisibleView {
     /// screen). Clearing is not urgent, so it is confirmed against the geometry a moment later.
     internal var clearConfirmDelay: TimeInterval = 0.5
     private var clearConfirmPending = false
+    /// The creative ``slotZones`` last saw (`AUBannerView.creativeLoadedAt`).
+    private var zonesCreativeLoadedAt: TimeInterval?
 
     /// Re-measures after ``clearConfirmDelay`` and clears only if the slot is still beyond the
     /// clear distance on an active page; otherwise the clear is re-armed. Also keeps the rebuild
@@ -653,7 +666,8 @@ public class AURemoteConfigBannerView: VisibleView {
             self.clearConfirmPending = false
             guard let banner, let clearDistance = self.slotZones?.clearDistance else { return }
             let distance = banner.currentDistanceToVisibleArea()
-            guard distance > clearDistance, banner.screenActive, !banner.holdPending,
+            // Hidden or detached (infinite) is no information: a hidden slot is never cleared.
+            guard distance.isFinite, distance > clearDistance, banner.screenActive, !banner.holdPending,
                   !banner.refreshController.isDestroyed, !Audienzz.shared.isAppBackgrounded else {
                 self.slotZones?.armClear()
                 return

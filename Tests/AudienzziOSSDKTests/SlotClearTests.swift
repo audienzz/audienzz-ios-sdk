@@ -136,6 +136,19 @@ final class SlotClearTests: AudienzzLifecycleTestCase {
         XCTAssertFalse(feed.banner === loading, "a creative still on its way is not left to render far away")
     }
 
+    func testAHiddenSlotIsNeverCleared() throws {
+        let (banner, _) = try loadedSlot()
+        feed.container.isHidden = true
+        feed.scroll(slotTopAt: -2300)
+        feed.settle()
+        XCTAssertTrue(feed.banner === banner, "hidden is no distance: it was not scrolled away")
+
+        feed.container.isHidden = false
+        feed.scroll(slotTopAt: -2400)
+        feed.settle()
+        XCTAssertFalse(feed.banner === banner, "control — visible and far away, it is cleared")
+    }
+
     func testAnUnloadedSlotIsNotRebuiltOverAndOver() throws {
         feed = try SlotFeedFixture(config: Self.leTemps, slotY: 5000)
         let unloaded = try XCTUnwrap(feed.banner)
