@@ -173,6 +173,47 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(host.additionalSafeAreaInsets.bottom, largeAnchoredAdaptiveBanner(width: 390).size.height, accuracy: 0.5)
     }
 
+    func testRegisterAdConfigsAddsAndReplaces() throws {
+        AudienzzRemoteConfig.shared.setAdUnitConfigsForTesting(nil)
+        let one = """
+        {"id":7,"config":{"adType":"banner"},"gamConfig":{"adUnitPath":"/a","adSizes":["320x50"]},
+         "prebidConfig":{"placementId":"","adSizes":[]},"anchorConfig":{"position":"TOP"}}
+        """
+        XCTAssertEqual(AudienzzRemoteConfig.shared.registerAdConfigs(json: Data(one.utf8)), 1)
+        XCTAssertEqual(AudienzzRemoteConfig.shared.remoteConfig(for: "7")?.anchorConfig?.position, "TOP")
+
+        // An array; the same id replaces the earlier config.
+        let list = """
+        [{"id":"7","config":{"adType":"banner"},"gamConfig":{"adUnitPath":"/b","adSizes":["320x50"]},
+          "prebidConfig":{"placementId":"","adSizes":[]}},
+         {"id":"8","config":{"adType":"banner"},"gamConfig":{"adUnitPath":"/c","adSizes":["320x50"]},
+          "prebidConfig":{"placementId":"","adSizes":[]}}]
+        """
+        XCTAssertEqual(AudienzzRemoteConfig.shared.registerAdConfigs(json: Data(list.utf8)), 2)
+        XCTAssertEqual(AudienzzRemoteConfig.shared.remoteConfig(for: "7")?.gamConfig.adUnitPath, "/b")
+        XCTAssertNotNil(AudienzzRemoteConfig.shared.remoteConfig(for: "8"))
+
+        XCTAssertEqual(AudienzzRemoteConfig.shared.registerAdConfigs(json: Data("{\"x\":1}".utf8)), 0)
+        XCTAssertNotNil(AudienzzRemoteConfig.shared.remoteConfig(for: "8"))
+    }
+
+    func testRegisteredConfigStartsWaitingAnchor() throws {
+        AudienzzRemoteConfig.shared.setAdUnitConfigsForTesting(nil)
+        makeHost()
+        let a = AUAnchoredBannerView(adConfigId: "anchor")
+        a.banner.loadGoogle = { _, _ in }
+        anchor = a
+        a.attach(to: host)
+        XCTAssertNil(a.superview, "nothing shows before the config is known")
+        let json = """
+        {"id":"anchor","config":{"adType":"banner","lazyLoad":false},
+         "gamConfig":{"adUnitPath":"/test/anchor","adSizes":["320x50"]},
+         "prebidConfig":{"placementId":"","adSizes":[]}}
+        """
+        AudienzzRemoteConfig.shared.registerAdConfigs(json: Data(json.utf8))
+        XCTAssertTrue(a.superview === host.view)
+    }
+
     func testHexParsing() {
         XCTAssertNil(UIColor(auHex: nil)); XCTAssertNil(UIColor(auHex: "")); XCTAssertNil(UIColor(auHex: "#12"))
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0

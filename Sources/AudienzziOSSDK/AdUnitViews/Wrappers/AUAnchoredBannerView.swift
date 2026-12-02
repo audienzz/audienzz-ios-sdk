@@ -33,7 +33,7 @@ import GoogleMobileAds
 /// view. Accessibility labels are English only.
 @objc public final class AUAnchoredBannerView: UIView {
 
-    @objc public enum Position: Int { case bottom, top }
+    @objc(AUAnchoredBannerPosition) public enum Position: Int { case bottom, top }
 
     /// Colors of the bar, hairline and tab. `nil` = backend `anchorConfig.colors`, else SDK default
     /// (system colors, which already follow light/dark). Light/dark is read from the host's trait
@@ -74,7 +74,7 @@ import GoogleMobileAds
     ///   when `collapsible` is on, since Google's chevron would sit next to ours.
     /// - close: × tab, removes the banner and keeps it hidden for this ad config for the rest of
     ///   the app session (re-attaching does nothing).
-    @objc public enum ControlStyle: Int { case none, collapse, close }
+    @objc(AUAnchoredBannerControlStyle) public enum ControlStyle: Int { case none, collapse, close }
     @objc public var controlStyle: ControlStyle = .collapse { didSet { controlSetByApp = true } }
     private var controlSetByApp = false
     /// Kept for the first prototype API: `false` == `.none`.

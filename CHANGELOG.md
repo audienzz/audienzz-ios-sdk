@@ -23,6 +23,10 @@
 - `RemoteAdConfiguration.anchorConfig` (`position`, `control`, `collapsible`,
   `colors.{background,hairline,tab,icon}.{light,dark}`) is decoded leniently and applied by
   `AUAnchoredBannerView`; values the app sets win. The backend does not send it yet.
+- `AudienzzRemoteConfig.shared.registerAdConfigs(json:)` adds ad configs fetched outside the SDK
+  (one object or an array of the backend JSON; same id replaces, not cached). For bridges that fetch
+  the configs themselves, such as the Flutter plugin, so `AUAnchoredBannerView` can read them.
+- Objective-C names of the anchor enums: `AUAnchoredBannerPosition`, `AUAnchoredBannerControlStyle`.
 
 ## 0.4.8
 
