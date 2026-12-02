@@ -64,6 +64,7 @@ final class SlotFeedFixture {
         Audienzz.shared.pageImpression(host)
         owner = AURemoteConfigBannerView(adConfigId: "slot")
         owner.hostSizesContainer = hostSizesContainer
+        owner.clearConfirmDelay = 0
         owner.onBannerBuilt = { [unowned self] banner in
             banner.returnDwellSeconds = 0.3
             banner.demand = { [unowned self, weak banner] _, _, reply in

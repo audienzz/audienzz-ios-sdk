@@ -425,7 +425,7 @@ A refreshed ad config that changes any of these replaces the banner on the next 
 
 **Keep the ad view mounted.** Distances are measured from the slot to the visible area (the screen and every clipping scroll view above the slot, on both axes):
 
-- **Clear distance:** farther than this, the ad is destroyed (its GAM view goes, which ends OMID) and the slot keeps its size. When the slot comes back within the prefetch distance it auctions again as the same slot (`is_refresh=true`, same `au_slot`, `hb_refresh_count` counting on). Must be greater than the prefetch and the return distance, else it is ignored and `AUDZ slot config-invalid` is logged.
+- **Clear distance:** farther than this (and still 0.5 s later), the ad is destroyed (its GAM view goes, which ends OMID) and the slot keeps its size. When the slot comes back within the prefetch distance it auctions again as the same slot (`is_refresh=true`, same `au_slot`, `hb_refresh_count` counting on). Must be greater than the prefetch and the return distance, else it is ignored and `AUDZ slot config-invalid` is logged.
 - **Refresh on return:** a slot that still shows its ad and comes back within the return distance refreshes if the ad is at least `refreshOnReturnMinSeconds` old. Return distance `0` means back on screen (refresh-eligible) for 1 s without interruption; above `0` the refresh starts off screen. A slot's first approach is not a return, and a slot without a fill keeps its normal retries.
 - Both are off for eager placements (`lazyLoad: false`) and in `AUGalleryAds`. Example (prefetch early, clear far away, refresh each time the slot is back on screen after 10 s): `{"prefetchDistanceDp": 700, "clearDistanceDp": 2000, "refreshOnReturnMinSeconds": 10, "refreshOnReturnDistanceDp": 0}`.
 

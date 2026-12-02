@@ -93,6 +93,19 @@ final class SlotClearTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(feed.targeting(request, "hb_refresh_count"), "1", "the slot's second request")
     }
 
+    func testAMomentFarAwayIsNotAClear() throws {
+        let (banner, _) = try loadedSlot()
+        // A layout pass or a transition puts the slot far away and straight back.
+        feed.scrollView.contentOffset = CGPoint(x: 0, y: feed.slotY + 2300)
+        feed.scrollView.contentOffset = .zero
+        feed.settle()
+        XCTAssertTrue(feed.banner === banner, "confirmed against the geometry a moment later")
+
+        feed.scroll(slotTopAt: -2300)
+        feed.settle()
+        XCTAssertFalse(feed.banner === banner, "re-armed: a real departure still clears")
+    }
+
     func testClearingDuringAnAuctionDropsIt() throws {
         feed = try SlotFeedFixture(config: Self.leTemps)
         XCTAssertEqual(feed.googleRequests.count, 1)

@@ -3,7 +3,8 @@
 ## Unreleased
 
 - **Clear distance** (`config.clearDistanceDp`, remote-config banners). A slot that gets farther
-  than this from the visible area loses its ad: the banner and its GAM view are destroyed, which
+  than this from the visible area, and is still that far 0.5 s later (a page's first layout pass
+  or a navigation transition can put a slot far away for a moment), loses its ad: the banner and its GAM view are destroyed, which
   ends OMID measurement on a creative nobody can see, and a fresh, unloaded banner takes its place at
   the same size, so the page does not move. Nothing is requested until the slot is back within the
   prefetch distance; that auction continues the slot (`is_refresh=true`, `slot_reload=1`, the same

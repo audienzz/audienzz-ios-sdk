@@ -522,6 +522,7 @@ public class AURemoteConfigBannerView: VisibleView {
         // First: removing the banner below reports it detached, which is not a distance to act on.
         banner.distanceObserver = nil
         slotZones = nil
+        clearConfirmPending = false
         // destroy() stops the refresh controller and deregisters from the coordinator; the
         // removal takes only our own subview out of a container we do not own.
         banner.destroy()
@@ -620,8 +621,9 @@ public class AURemoteConfigBannerView: VisibleView {
         // app have their own release and recovery.
         guard banner.screenActive, !banner.holdPending, !banner.refreshController.isDestroyed,
               !Audienzz.shared.isAppBackgrounded, var zones = slotZones else { return }
-        // Something to clear once the slot has started loading: an auction or a creative.
-        if banner.initialLoadRequested, !zones.clearArmed { zones.armClear() }
+        // Something to clear once the slot has started loading: an auction or a creative. Not
+        // while a clear waits for confirmation, which re-arms itself if it stands down.
+        if banner.initialLoadRequested, !zones.clearArmed, !clearConfirmPending { zones.armClear() }
         let edges = zones.update(distance: distance)
         slotZones = zones
         for edge in edges {
@@ -629,13 +631,34 @@ public class AURemoteConfigBannerView: VisibleView {
             case .returned:
                 banner.slotReturned()
             case .exceededClear:
-                // On the next turn: this runs inside the banner's own visibility evaluation, which
-                // must not see itself retired halfway through.
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.loadGeneration == generation else { return }
-                    self.resetSlot(distance: distance)
-                }
+                confirmClear(banner: banner, generation: generation)
             }
+        }
+    }
+
+    /// How long a slot has to stay beyond the clear distance before it is cleared. A page's first
+    /// layout pass or a navigation transition can put a slot far away for a moment (seen on a demo
+    /// screen: both slots measured 6393 pt away while it was pushed, one of them ending up on
+    /// screen). Clearing is not urgent, so it is confirmed against the geometry a moment later.
+    internal var clearConfirmDelay: TimeInterval = 0.5
+    private var clearConfirmPending = false
+
+    /// Re-measures after ``clearConfirmDelay`` and clears only if the slot is still beyond the
+    /// clear distance on an active page; otherwise the clear is re-armed. Also keeps the rebuild
+    /// out of the banner's own visibility evaluation, which must not see itself retired halfway.
+    private func confirmClear(banner: AUBannerView, generation: Int) {
+        clearConfirmPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + clearConfirmDelay) { [weak self, weak banner] in
+            guard let self, self.loadGeneration == generation else { return }
+            self.clearConfirmPending = false
+            guard let banner, let clearDistance = self.slotZones?.clearDistance else { return }
+            let distance = banner.currentDistanceToVisibleArea()
+            guard distance > clearDistance, banner.screenActive, !banner.holdPending,
+                  !banner.refreshController.isDestroyed, !Audienzz.shared.isAppBackgrounded else {
+                self.slotZones?.armClear()
+                return
+            }
+            self.resetSlot(distance: distance)
         }
     }
 

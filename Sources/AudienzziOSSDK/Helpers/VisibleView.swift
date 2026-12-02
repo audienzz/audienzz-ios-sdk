@@ -489,6 +489,15 @@ public class VisibleView: UIView {
         return distance
     }
 
+    /// ``distanceToVisibleArea(frameInWindow:window:)`` for the current geometry, without
+    /// evaluating visibility or firing anything. `.infinity` out of a window or at zero size.
+    internal func currentDistanceToVisibleArea() -> CGFloat {
+        guard let window else { return .infinity }
+        let frameInWindow = window.convert(bounds, from: self)
+        guard frameInWindow.width > 0, frameInWindow.height > 0 else { return .infinity }
+        return distanceToVisibleArea(frameInWindow: frameInWindow, window: window)
+    }
+
     private static func gap(from frame: CGRect, to area: CGRect) -> CGFloat {
         let dy = max(area.minY - frame.maxY, frame.minY - area.maxY)
         let dx = max(area.minX - frame.maxX, frame.minX - area.maxX)
