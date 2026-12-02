@@ -183,6 +183,19 @@ final class RefreshOnReturnTests: AudienzzLifecycleTestCase {
         XCTAssertNotNil(line("AUDZ slot returnSkip slot=slot reason=no-creative"), "\(lines)")
     }
 
+    func testAReturnBeforeTheFirstCreativeIsNoCreative() throws {
+        // A page transition can move a slot out and back while its first creative is on its way.
+        feed = try SlotFeedFixture(config: Self.onScreen)
+        let banner = try XCTUnwrap(feed.banner)
+        XCTAssertFalse(banner.showsCreative)
+
+        feed.scroll(slotTopAt: -400)
+        feed.scroll(slotTopAt: 300)
+
+        XCTAssertNotNil(line("AUDZ slot returnSkip slot=slot reason=no-creative"), "\(lines)")
+        XCTAssertFalse(banner.returnDwellPending, "nothing waits to be reported as not-eligible later")
+    }
+
     func testNothingStartsWhileAnAuctionIsInFlight() throws {
         let banner = try loadedSlot()
         age(banner, by: 30)

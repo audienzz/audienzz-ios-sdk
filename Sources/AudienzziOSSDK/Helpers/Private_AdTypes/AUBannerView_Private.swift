@@ -84,6 +84,12 @@ extension AUBannerView {
     /// scrolled past is not refreshed.
     @nonobjc func slotReturned() {
         guard returnRefreshMinSeconds != nil else { return }
+        // Nothing to refresh (e.g. a page transition moved a slot whose first creative is still
+        // on its way): said now, not as `not-eligible` when the dwell is dropped.
+        guard showsCreative else {
+            logReturnSkip("no-creative")
+            return
+        }
         if returnRefreshOffscreen {
             refreshOnReturn()
             return
