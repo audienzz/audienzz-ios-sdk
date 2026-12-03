@@ -110,11 +110,11 @@ final class SlotTargetingTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(slot.effective, ["zone": ["home"]])
     }
 
-    func testAddKeepsValuesAndUpdateReplacesThem() {
+    func testAddAndUpdateReplaceAKeysValuesLikeGlobalTargeting() {
         let slot = AUSlotTargeting()
-        slot.add(key: "k", value: "1")
-        slot.add(key: "k", values: ["2"])
-        XCTAssertEqual(slot.effective["k"], ["1", "2"])
+        slot.add(key: "k", values: ["1", "2"])
+        slot.add(key: "k", value: "2")
+        XCTAssertEqual(slot.effective["k"], ["2"])
         slot.update(key: "k", values: ["3"])
         XCTAssertEqual(slot.effective["k"], ["3"])
         slot.update(key: "k", values: [])

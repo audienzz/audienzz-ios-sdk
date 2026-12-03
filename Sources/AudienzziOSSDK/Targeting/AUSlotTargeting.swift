@@ -38,12 +38,12 @@ public final class AUSlotTargeting: NSObject {
         add(key: key, values: [value])
     }
 
-    /// Adds values to a key, keeping the ones it already has.
+    /// Sets a key's values, replacing any it had (as `AUTargeting.addGlobalTargeting` does).
     public func add(key: String, values: Set<String>) {
         guard let key = Self.cleanKey(key) else { return }
         let cleaned = Self.cleanValues(values)
         guard !cleaned.isEmpty else { return }
-        publisher[key, default: []].formUnion(cleaned)
+        publisher[key] = cleaned
     }
 
     /// Replaces the values of a key. An empty set removes the key.
@@ -180,7 +180,7 @@ public extension AUSlotTargetingOwner {
         slotTargeting.add(key: key, value: value)
     }
 
-    /// Adds values to a key for this ad only, keeping the ones it already has.
+    /// Sets several values for a key on this ad only, replacing any it had.
     func addSlotTargeting(key: String, values: Set<String>) {
         slotTargeting.add(key: key, values: values)
     }
