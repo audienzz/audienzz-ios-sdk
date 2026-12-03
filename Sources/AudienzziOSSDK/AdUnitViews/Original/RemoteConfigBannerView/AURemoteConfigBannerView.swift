@@ -14,9 +14,13 @@ import GoogleMobileAds
  Ad view for demand banner based on the remote configuration.
  */
 @objcMembers
-public class AURemoteConfigBannerView: VisibleView {
+public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
     /// Stable logical placement, shared with replacement native ads.
     public lazy var requestContext = AUAdRequestContext()
+
+    /// This ad's key-values: the ad config's `targeting`, with any the publisher adds on top. Shared
+    /// with the banner built once the config arrives, so keys added before then are kept.
+    public let slotTargeting = AUSlotTargeting()
 
     internal var adConfigId: String
 
@@ -313,6 +317,8 @@ public class AURemoteConfigBannerView: VisibleView {
         bannerView.keepsAdAcrossPages = galleryMode && !remoteConfig.config.refreshOnBack
         bannerView.resizeToPrebidCreative = remoteConfig.config.resizeToPrebidCreative ?? true
         bannerView.requestContext = requestContext
+        slotTargeting.setRemote(remoteConfig.targeting)
+        bannerView.slotTargeting = slotTargeting
         self.bannerView = bannerView
         // So the delivery trace reports the ad config the publisher configured, not the Prebid
         // placement id, and matches the owner lines above.

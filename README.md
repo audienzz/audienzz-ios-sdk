@@ -840,6 +840,10 @@ AUTargeting.shared.setGlobalOrtbConfig(ortbConfig: "{" +
 // Programmatic global targeting via helper (automatically merges into global ORTB)
 AUTargeting.shared.addGlobalTargeting(key: "site_category", value: "news")
 AUTargeting.shared.addGlobalTargeting(key: "audiences", values: ["sports_fans", "subscribers"]) 
+
+// Key-values for one ad only (GAM + Prebid). Remote-config ads also read them from the ad
+// config's `targeting` object. See docs/ad-request-targeting.md.
+bannerView.addSlotTargeting(key: "position", value: "wideboard_3")
 ```
 
 ## Examples

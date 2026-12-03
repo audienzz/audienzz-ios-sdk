@@ -103,13 +103,17 @@ class CustomTargetingManager {
     }
 
     /** For GAM requests - apply global targeting  */
-    func applyToGamRequest(request: AdManagerRequest) -> AdManagerRequest {
+    ///
+    /// `slotTargeting` is the ad's own key-values (``AUSlotTargeting``): it overrides a global key
+    /// of the same name, and the SDK's keys override it.
+    func applyToGamRequest(request: AdManagerRequest, slotTargeting: [String: String] = [:]) -> AdManagerRequest {
         // Merge into whatever the publisher already set on the request (e.g.
         // direct-sold GAM line-item keys) — assigning outright wiped those and
         // broke direct-sold delivery. Then overlay SDK keys, then reserved keys
         // last so the SDK's own values always win.
         var targeting = request.customTargeting ?? [:]
         targetingMap.forEach { targeting[$0.key] = $0.value }
+        slotTargeting.forEach { targeting[$0.key] = $0.value }
         targeting["au_sdk"] = sdkPlatformVersion
         // SDK-owned: a publisher value under this name never travels, known or not.
         let ifa = ifaAvailable().map { $0 ? "true" : "false" }
@@ -122,6 +126,7 @@ class CustomTargetingManager {
         AULogEvent.logDebug("  \(Self.ifaAvailableKey) = \(ifa ?? "<unknown, omitted>")")
         reservedTargetingMap.forEach { AULogEvent.logDebug("  \($0.key) = \($0.value) [reserved]") }
         targetingMap.forEach { AULogEvent.logDebug("  \($0.key) = \($0.value)") }
+        slotTargeting.forEach { AULogEvent.logDebug("  \($0.key) = \($0.value) [slot]") }
 
         return request
     }
