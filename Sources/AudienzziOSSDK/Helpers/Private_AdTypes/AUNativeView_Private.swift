@@ -36,7 +36,8 @@ extension AUNativeView {
         // A fresh copy per auction: a refresh re-running Prebid on the same object would otherwise
         // carry the previous auction's bid keys.
         let publisherRequest = gamRequest
-        let gamRequest = AUAuctionTargeting.request(from: publisherRequest)
+        let gamRequest = AUAuctionTargeting.request(from: publisherRequest, slot: slotTargeting)
+        AUAuctionTargeting.prepareDemand(nativeUnit, slot: slotTargeting)
         switch adType {
         case .origin:
             let prebidGuard = AUAuctionTargeting.PrebidGuard(gamRequest)

@@ -414,9 +414,17 @@ public class AUTargeting: NSObject {
         applyTargeting()
     }
 
+    /// The `app.content.keywords` string the global targeting last wrote. `setGlobalOrtbConfig`
+    /// merges into the existing config and cannot remove a field, so removing the last key (or
+    /// `clearGlobalTargeting`) left the old string in every later bid request.
+    private var appliedKeywords: String?
+
     private func applyTargeting() {
         let customTargetingDictionary =
             customTargetingManager.buildOrtbCustomTargeting()
+        removeAppliedKeywords()
+        appliedKeywords = AUSlotTargeting.globalKeywords(
+            in: try? AUTargetingUtils.toString(jsonDictionary: customTargetingDictionary))
 
         guard
             let customTargetingJsonString = try? AUTargetingUtils.toString(
@@ -431,6 +439,22 @@ public class AUTargeting: NSObject {
         }
 
         setGlobalOrtbConfig(ortbConfig: customTargetingJsonString)
+    }
+
+    /// Takes the keywords this class wrote out of Prebid's global config, leaving a string someone
+    /// else put there since alone.
+    private func removeAppliedKeywords() {
+        guard let applied = appliedKeywords,
+              let existing = Targeting.shared.getGlobalORTBConfig(),
+              var ortb = try? AUTargetingUtils.dictionary(from: existing),
+              var app = ortb["app"] as? [String: Any],
+              var content = app["content"] as? [String: Any],
+              content["keywords"] as? String == applied else { return }
+        content.removeValue(forKey: "keywords")
+        if content.isEmpty { app.removeValue(forKey: "content") } else { app["content"] = content }
+        if app.isEmpty { ortb.removeValue(forKey: "app") } else { ortb["app"] = app }
+        guard let string = try? AUTargetingUtils.toString(jsonDictionary: ortb) else { return }
+        Targeting.shared.setGlobalORTBConfig(string)
     }
 
     /**

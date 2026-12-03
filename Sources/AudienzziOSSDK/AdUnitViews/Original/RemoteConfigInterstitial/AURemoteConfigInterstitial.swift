@@ -39,7 +39,7 @@ public enum AURemoteConfigInterstitialError: Error {
 /// Deciding *when* an interstitial is appropriate stays with the publisher: pass your frequency
 /// cap / placement decision as `eligible`.
 @objcMembers
-public class AURemoteConfigInterstitial: NSObject, FullScreenContentDelegate {
+public class AURemoteConfigInterstitial: NSObject, FullScreenContentDelegate, AUSlotTargetingOwner {
     private static weak var activePresentation: AURemoteConfigInterstitial?
     private var pendingPreloads: [AUInterstitialLoadCompletion] = []
     private var isPreloading = false
@@ -61,6 +61,13 @@ public class AURemoteConfigInterstitial: NSObject, FullScreenContentDelegate {
     /// `CE4A378A-…` with `a58d608a-…` and could not be joined case-sensitively.
     /// Stable logical placement, shared with replacement native ads.
     public lazy var requestContext = AUAdRequestContext()
+
+    /// This ad's key-values: the ad config's `targeting` (re-read at every load), with any the
+    /// publisher adds on top.
+    public let slotTargeting = AUSlotTargeting()
+    @nonobjc internal var remoteTargeting: (String) -> [String: [String]]? = { id in
+        AudienzzRemoteConfig.shared.remoteConfig(for: id)?.targeting
+    }
 
     private var loadID = AUUniqHelper.makeUniqID()
     private var analyticsPage = AUAnalyticsPageContext()
@@ -306,9 +313,11 @@ public class AURemoteConfigInterstitial: NSObject, FullScreenContentDelegate {
         // shared manager (which also carries the SDK's own au_sdk key), then the PPID.
         // Constructing a bare request meant a publisher's configured targeting never reached remote
         // interstitials at all, so targeted line items could not be selected for them.
+        slotTargeting.setRemote(remoteTargeting(adConfigId))
         let template = AUTargeting.shared.customTargetingManager
-            .applyToGamRequest(request: AdManagerRequest())
+            .applyToGamRequest(request: AdManagerRequest(), slotTargeting: slotTargeting.gamTargeting)
         let request = requestContext.nextRequest(from: template, isInterstitial: true)
+        AUAuctionTargeting.prepareDemand(unit, slot: slotTargeting)
         let prebidGuard = AUAuctionTargeting.PrebidGuard(request)
         request.publisherProvidedID = PPIDManager.shared.getPPID()
         analyticsAdUnitPath = config.adUnitPath

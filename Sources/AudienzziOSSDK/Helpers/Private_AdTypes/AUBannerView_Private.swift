@@ -518,8 +518,10 @@ extension AUBannerView {
                       event: .loadAccepted, reason: reason.rawValue, visible: isViewRefreshEligible)
         let refreshGeneration = refreshController.onRequestStarted(reason)
         initialLoadRequested = true
-        // A fresh copy per auction: the publisher's request, current global targeting, then ours.
-        let gamRequest = requestContext.nextRequest(from: AUAuctionTargeting.request(from: gamRequest))
+        // A fresh copy per auction: the publisher's request, current global targeting, this ad's
+        // own key-values, then ours.
+        let gamRequest = requestContext.nextRequest(
+            from: AUAuctionTargeting.request(from: gamRequest, slot: slotTargeting))
         // Re-read the PPID on every auction rather than trusting the one stamped at createAd.
         // A banner refreshes for the lifetime of its screen, so a publisher PPID set after the ad
         // was built, a 12-month rotation, or consent arriving late would otherwise never reach the
@@ -559,6 +561,7 @@ extension AUBannerView {
             return true
         }
         makeRequestEvent()
+        AUAuctionTargeting.prepareDemand(adUnit, slot: slotTargeting)
         let prebidGuard = AUAuctionTargeting.PrebidGuard(gamRequest)
         var responseDelivered = false
         demand(adUnit, gamRequest) { [weak self] resultCode in
