@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Per-slot key-values.** `addSlotTargeting(key:value:)`, `addSlotTargeting(key:values:)`,
-  `updateSlotTargeting`, `removeSlotTargeting`, `clearSlotTargeting` and `getSlotTargeting` on every
+  `setSlotTargeting` (replace all), `updateSlotTargeting`, `removeSlotTargeting`, `clearSlotTargeting` and `getSlotTargeting` on every
   original ad view, `AURemoteConfigBannerView` and `AURemoteConfigInterstitial` (the
   `AUSlotTargetingOwner` protocol; from Objective-C, the same calls on `slotTargeting`). Sent with
   every auction to GAM (over global targeting, under the SDK's keys) and to Prebid through the Prebid

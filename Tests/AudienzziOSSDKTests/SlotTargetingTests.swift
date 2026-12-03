@@ -100,6 +100,16 @@ final class SlotTargetingTests: AudienzzLifecycleTestCase {
                        "clearing removes only the publisher's keys")
     }
 
+    func testSetReplacesOnlyThePublishersKeys() {
+        let slot = AUSlotTargeting()
+        slot.setRemote(["zone": ["home"]])
+        slot.add(key: "old", value: "1")
+        slot.replace(with: ["position": ["a", "b"], " ": ["x"], "e": []])
+        XCTAssertEqual(slot.effective, ["position": ["a", "b"], "zone": ["home"]])
+        slot.replace(with: [:])
+        XCTAssertEqual(slot.effective, ["zone": ["home"]])
+    }
+
     func testAddKeepsValuesAndUpdateReplacesThem() {
         let slot = AUSlotTargeting()
         slot.add(key: "k", value: "1")

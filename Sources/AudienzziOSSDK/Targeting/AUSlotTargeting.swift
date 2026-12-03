@@ -59,6 +59,19 @@ public final class AUSlotTargeting: NSObject {
         publisher.removeValue(forKey: key)
     }
 
+    /// Replaces every key the publisher set with these (for declarative hosts such as the React
+    /// Native and Flutter bridges). Keys from the ad config stay; an empty dictionary clears.
+    @objc(replaceWith:)
+    public func replace(with targeting: [String: [String]]) {
+        var layer: [String: Set<String>] = [:]
+        targeting.forEach { key, values in
+            guard let key = Self.cleanKey(key) else { return }
+            let cleaned = Self.cleanValues(Set(values))
+            if !cleaned.isEmpty { layer[key, default: []].formUnion(cleaned) }
+        }
+        publisher = layer
+    }
+
     /// Removes every key the publisher set. Keys from the ad config stay.
     public func clear() {
         publisher.removeAll()
@@ -180,6 +193,12 @@ public extension AUSlotTargetingOwner {
     /// Removes a key set on this ad. A key from the ad config stays.
     func removeSlotTargeting(key: String) {
         slotTargeting.remove(key: key)
+    }
+
+    /// Replaces every key set on this ad with these. Keys from the ad config stay; an empty
+    /// dictionary clears.
+    func setSlotTargeting(_ targeting: [String: [String]]) {
+        slotTargeting.replace(with: targeting)
     }
 
     /// Removes every key set on this ad. Keys from the ad config stay.

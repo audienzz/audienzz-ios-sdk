@@ -109,7 +109,7 @@ Global targeting is the same for every ad. A key-value for **one** slot, such as
 bannerView.addSlotTargeting(key: "position", value: "wideboard_3")   // AUAdView, AURemoteConfigBannerView, AURemoteConfigInterstitial
 ```
 
-`addSlotTargeting(key:values:)`, `updateSlotTargeting`, `removeSlotTargeting`, `clearSlotTargeting`
+`addSlotTargeting(key:values:)`, `setSlotTargeting` (replaces all the app's keys), `updateSlotTargeting`, `removeSlotTargeting`, `clearSlotTargeting`
 and `getSlotTargeting` mirror the global API. Changes apply from the ad's next auction.
 
 **From the ad config.** A remote-config ad also takes key-values from a top-level `targeting` object
