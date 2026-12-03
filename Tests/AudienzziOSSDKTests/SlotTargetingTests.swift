@@ -277,6 +277,28 @@ final class SlotTargetingTests: AudienzzLifecycleTestCase {
         }
     }
 
+    // MARK: - The bridges' contract
+
+    /// The React Native (Objective-C) and Flutter plugins reach the slot key-values by name, so they
+    /// still build against SDKs without them. These are the names they use.
+    func testTheBridgesCanReachTheSlotKeyValuesByName() {
+        let owners: [NSObject] = [
+            AUBannerView(configId: "", adSize: CGSize(width: 320, height: 50), adFormats: [.banner]),
+            AURemoteConfigBannerView(adConfigId: "x"),
+            AURemoteConfigInterstitial(adConfigId: "x"),
+            AUInterstitialView(configId: "", isLazyLoad: false),
+            AURewardedView(configId: "", isLazyLoad: false),
+        ]
+        for owner in owners {
+            XCTAssertTrue(owner.responds(to: NSSelectorFromString("slotTargeting")), "\(type(of: owner))")
+            let slot = owner.value(forKey: "slotTargeting") as? NSObject
+            XCTAssertTrue(slot?.responds(to: NSSelectorFromString("replaceWith:")) == true, "\(type(of: owner))")
+            _ = slot?.perform(NSSelectorFromString("replaceWith:"),
+                              with: ["position": ["wideboard_3"]] as NSDictionary)
+            XCTAssertEqual((slot as? AUSlotTargeting)?.effective, ["position": ["wideboard_3"]], "\(type(of: owner))")
+        }
+    }
+
     // MARK: - Global keywords cleanup
 
     func testClearingGlobalTargetingRemovesItsKeywordsFromPrebid() {
