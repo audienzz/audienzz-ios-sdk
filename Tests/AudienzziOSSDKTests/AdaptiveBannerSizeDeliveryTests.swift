@@ -20,11 +20,11 @@ final class AdaptiveBannerSizeDeliveryTests: AudienzzLifecycleTestCase {
     private var handler: AUBannerHandler!
     private var loads = 0
 
-    private func loadSlot() throws {
+    private func loadSlot(adaptiveExtras: String = "") throws {
         let config = try JSONDecoder().decode(RemoteAdConfiguration.self, from: Data("""
         {"id":"adaptive", "config":{"adType":"banner","lazyLoad":true},
          "gamConfig":{"adUnitPath":"/test/adaptive","adSizes":["300x250","320x50"],
-           "adaptiveBannerConfig":{"enabled":true,"type":"INLINE","widthStrategy":"CUSTOM","customWidth":320}},
+           "adaptiveBannerConfig":{"enabled":true,"type":"INLINE","widthStrategy":"CUSTOM","customWidth":320\(adaptiveExtras)}},
          "prebidConfig":{"placementId":"","adSizes":[]}}
         """.utf8))
         AudienzzRemoteConfig.shared.setAdUnitConfigsForTesting([config])
@@ -52,7 +52,9 @@ final class AdaptiveBannerSizeDeliveryTests: AudienzzLifecycleTestCase {
         handler = try XCTUnwrap(banner.eventHandler)
         XCTAssertEqual(loads, 1)
         XCTAssertGreaterThan(banner.bounds.height, 0)
-        XCTAssertEqual(google.adSize.size.height, 0, "an inline request descriptor has no creative height yet")
+        if !adaptiveExtras.contains("maxHeight") {
+            XCTAssertEqual(google.adSize.size.height, 0, "an inline request descriptor has no creative height yet")
+        }
     }
 
     override func tearDown() {
@@ -64,6 +66,63 @@ final class AdaptiveBannerSizeDeliveryTests: AudienzzLifecycleTestCase {
         }
         super.tearDown()
     }
+
+    // MARK: - Request sizes (`sz`)
+
+    private var requestedSizes: [CGSize] {
+        (google.validAdSizes ?? []).map { adSizeFor(nsValue: $0).size }
+    }
+
+    func testInlineAdaptiveSizeIsSentFirstAndTheFixedSizesStay() throws {
+        try loadSlot()
+        let sizes = requestedSizes
+        XCTAssertEqual(sizes.count, 3, "adaptive + 300x250 + 320x50")
+        XCTAssertEqual(sizes.first?.width, 320, "the adaptive size must reach GAM, not only adSize")
+        XCTAssertEqual(sizes.first?.height, 0, "inline adaptive has no height until GAM answers")
+        XCTAssertEqual(Array(sizes.dropFirst()), [CGSize(width: 300, height: 250), CGSize(width: 320, height: 50)])
+        XCTAssertTrue(isAdSizeEqualToSize(size1: adSizeFor(nsValue: google.validAdSizes![0]), size2: google.adSize),
+                      "the requested adaptive size is the banner's own descriptor")
+    }
+
+    func testIncludeReservationSizesFalseSendsTheAdaptiveSizeAlone() throws {
+        try loadSlot(adaptiveExtras: ",\"includeReservationSizes\":false")
+        XCTAssertEqual(requestedSizes.count, 1)
+        XCTAssertEqual(requestedSizes.first?.width, 320)
+    }
+
+    func testMaxHeightAdaptiveSizeIsSent() throws {
+        try loadSlot(adaptiveExtras: ",\"maxHeight\":600")
+        let adaptive = try XCTUnwrap(google.validAdSizes?.first)
+        XCTAssertTrue(isAdSizeEqualToSize(size1: adSizeFor(nsValue: adaptive),
+                                          size2: inlineAdaptiveBanner(width: 320, maxHeight: 600)))
+        XCTAssertEqual(requestedSizes.count, 3)
+    }
+
+    func testDisabledAdaptiveKeepsOnlyTheFixedSizes() throws {
+        let config = try JSONDecoder().decode(RemoteAdConfiguration.GamConfig.self, from: Data("""
+        {"adUnitPath":"/test/fixed","adSizes":["300x250","320x50"],
+         "adaptiveBannerConfig":{"enabled":false,"type":"INLINE"}}
+        """.utf8))
+        let sizes = AURemoteConfigBannerView.requestSizes(
+            adaptiveSize: inlineAdaptiveBanner(width: 320, maxHeight: 600), gamConfig: config, includeFluid: false
+        ).map { adSizeFor(nsValue: $0).size }
+        XCTAssertEqual(sizes, [CGSize(width: 300, height: 250), CGSize(width: 320, height: 50)])
+    }
+
+    func testFluidStaysLastAfterTheAdaptiveAndFixedSizes() throws {
+        let config = try JSONDecoder().decode(RemoteAdConfiguration.GamConfig.self, from: Data("""
+        {"adUnitPath":"/test/fluid","adSizes":["300x250"],"includeFluid":true,
+         "adaptiveBannerConfig":{"enabled":true,"type":"INLINE"}}
+        """.utf8))
+        let sizes = AURemoteConfigBannerView.requestSizes(
+            adaptiveSize: currentOrientationInlineAdaptiveBanner(width: 320), gamConfig: config, includeFluid: true
+        )
+        XCTAssertEqual(sizes.count, 3)
+        XCTAssertTrue(isAdSizeFluid(size: adSizeFor(nsValue: sizes[2])))
+        XCTAssertEqual(adSizeFor(nsValue: sizes[1]).size, CGSize(width: 300, height: 250))
+    }
+
+    // MARK: - Layout
 
     func testLoadedBeforeSizeDoesNotCollapseTheSlotAndLateSizeExpandsIt() throws {
         try loadSlot()
