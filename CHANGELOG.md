@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Inline adaptive banners request their adaptive size.** With `adaptiveBannerConfig.enabled`,
+  the SDK built the inline adaptive size but sent GAM only the config's fixed sizes: Google takes
+  the request sizes from `validAdSizes` alone and does not add the banner's own size. The adaptive
+  size is now sent first (e.g. `sz=402x600|300x250|320x50|320x480` instead of
+  `300x250|320x50|320x480`); the fixed sizes stay so Prebid and direct line items on them still
+  match. `includeReservationSizes: false` sends the adaptive size alone, as on Android.
+
 ## 0.4.8
 
 - **Half the visibility work while scrolling.** Every banner re-evaluated its visibility twice per
