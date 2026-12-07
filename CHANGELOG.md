@@ -36,6 +36,10 @@
 - Both are off in `AUGalleryAds` and cost nothing when not configured. New fields are read leniently: a non-negative number,
   anything else is off. Diagnostics: `AUDZ slot clear|returnRefresh|returnSkip` (reasons
   `not-loaded|no-creative|page-inactive|hold|inflight|young|blocked|not-eligible`, as on Android).
+- **Public slot hooks for view layers that measure distance themselves** (the Flutter plugin):
+  `AUBannerView.markContinuesSlot()` (before `createAd`, on a banner that replaces a cleared one
+  with the same `requestContext`) and `refreshOnReturn(minSeconds:)` (refresh now if the creative is
+  old enough; may start off screen, the host decides when the slot is back). Mirrors Android.
 - **Breaking default: `prefetchDistanceDp: null` now means no prefetch** (the slot loads when it
   enters the viewport); it used to mean a hidden 200 pt. The backend migrates existing `null`
   placements to an explicit 200 before this version is used.
