@@ -320,9 +320,15 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(requestSizes(google), [largeAnchoredAdaptiveBanner(width: 390).size])
     }
 
-    func testInlineRequestSizesUnchanged() throws {
+    /// Inline adaptive follows the same rule (ios#76): its adaptive size first, never the large
+    /// anchored size.
+    func testInlineRequestSendsItsInlineSizeNotTheAnchoredOne() throws {
         let (google, _) = try loadOwner(type: "INLINE")
-        XCTAssertEqual(requestSizes(google), [CGSize(width: 320, height: 50)])
+        let sizes = requestSizes(google)
+        XCTAssertEqual(sizes.count, 2)
+        XCTAssertEqual(sizes.first?.width, 390)
+        XCTAssertNotEqual(sizes.first, largeAnchoredAdaptiveBanner(width: 390).size)
+        XCTAssertEqual(sizes.last, CGSize(width: 320, height: 50))
     }
 
     /// viewDidAppear → attach, detach on leave, attach again on return: one tap still collapses.
