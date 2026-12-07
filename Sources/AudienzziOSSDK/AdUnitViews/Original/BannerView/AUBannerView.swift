@@ -58,6 +58,35 @@ public class AUBannerView: AUAdView {
     }
     internal var pendingLoadReason: AURefreshRequestReason?
 
+    // MARK: Slot continuation and refresh on return (remote-config owner)
+
+    /// This banner replaces one its owner cleared (`clearDistanceDp`): the same slot, so its first
+    /// auction is reported as a reload (`is_refresh=true`, `slot_reload=1`). `au_slot` and
+    /// `hb_refresh_count` continue on their own through the shared ``requestContext``. Set before
+    /// `createAd`.
+    internal var continuesSlot = false {
+        didSet {
+            guard continuesSlot else { return }
+            isInitialAutorefresh = false
+            slotReloadCount = max(slotReloadCount, 1)
+        }
+    }
+
+    /// When Google last delivered a creative into this view, on the monotonic clock
+    /// (``uptime``). Unlike `lastRefreshTime` it is wall-clock free and not set by a failed load.
+    internal var creativeLoadedAt: TimeInterval?
+    internal var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    /// Refresh on return, set by the remote-config owner: the minimum creative age (`nil` = off)
+    /// and whether the return distance is above 0. Above 0 the refresh starts where the owner saw
+    /// the slot come back, off screen if need be; at 0 it waits until the slot is refresh-eligible
+    /// for ``returnDwellSeconds`` without interruption.
+    internal var returnRefreshMinSeconds: TimeInterval?
+    internal var returnRefreshOffscreen = false
+    internal var returnDwellSeconds: TimeInterval = 1
+    internal var returnDwellPending = false
+    internal var returnDwell: DispatchWorkItem?
+
     /// Placement name used in the delivery trace. Defaults to the Prebid config id; a remote-config
     /// owner overrides it with its ad config id so both halves of the trace name the same slot.
     internal var tracePlacement: String?
@@ -407,6 +436,8 @@ public class AUBannerView: AUAdView {
     /// `removeFromSuperview` as a destructor — call it when you're done with the
     /// ad (e.g. the owning controller's `deinit`). Safe to call more than once.
     public func destroy() {
+        returnDwellPending = false
+        cancelReturnDwell()
         viewabilityTracker?.stop()
         viewabilityTracker = nil
         stopPlacementVisibility()
