@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Inline adaptive banners request their adaptive size.** With `adaptiveBannerConfig.enabled`,
+  the SDK built the inline adaptive size but sent GAM only the config's fixed sizes: Google takes
+  the request sizes from `validAdSizes` alone and does not add the banner's own size. The adaptive
+  size is now sent first (e.g. `sz=402x600|300x250|320x50|320x480` instead of
+  `300x250|320x50|320x480`); the fixed sizes stay so Prebid and direct line items on them still
+  match. `includeReservationSizes: false` sends the adaptive size alone, as on Android.
+- **Own campaigns can win in GAM (`au_mediationExcl=1`).** Publisher self-bookings and other own campaigns
+  (Xandr priority >= 17 or roadblock) win Xandr at a price of zero, so they reached GAM as
+  `hb_pb=0.00` and lost to AdX. A zero-price Xandr win whose creative is on the
+  mediation-excluded list (the list htag uses, refreshed every 30 minutes) now adds `au_mediationExcl=1` to
+  the GAM request, for a sponsorship line item to serve. The creative id is read from the bid's Prebid cache entry, only for these wins and for at most 1 s. Needs the `au_mediationExcl` key and the line
+  item in GAM; until then the key has no effect. See `docs/ad-request-targeting.md`.
 - **Clear distance** (`config.clearDistanceDp`, remote-config banners). A slot that gets farther
   than this from the visible area, and is still that far 0.5 s later (a page's first layout pass
   or a navigation transition can put a slot far away for a moment), loses its ad: the banner and its GAM view are destroyed, which

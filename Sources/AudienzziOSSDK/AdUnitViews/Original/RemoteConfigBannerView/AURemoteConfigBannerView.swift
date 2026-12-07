@@ -326,10 +326,11 @@ public class AURemoteConfigBannerView: VisibleView {
         // layout can grow when an inline banner reports its height later.
         gamBanner.adSizeDelegate = delegate as? AdSizeDelegate
         gamBanner.adUnitID = remoteConfig.gamConfig.adUnitPath
-        gamBanner.validAdSizes = remoteConfig.gamConfig.adSizes
-            .compactMap { CGSize.from(string: $0) }
-            .map { nsValue(for: adSizeFor(cgSize: $0)) }
-            + (includeFluid ? [nsValue(for: AdSizeFluid)] : [])
+        gamBanner.validAdSizes = Self.requestSizes(
+            adaptiveSize: gadSize,
+            gamConfig: remoteConfig.gamConfig,
+            includeFluid: includeFluid
+        )
 
         let gamRequest = AdManagerRequest()
         let ppid = PPIDManager.shared.getPPID()
@@ -542,6 +543,29 @@ public class AURemoteConfigBannerView: VisibleView {
         if pendingHostCover {
             banner.pauseSmartRefresh()
         }
+    }
+
+    /// The sizes the GAM request sends (`sz`). `validAdSizes` is the whole list: Google does not add
+    /// the banner's own `adSize` to it, so an adaptive size that lives only in `adSize` never
+    /// reached GAM (requests showed the fixed sizes only). With adaptive banners on, the adaptive
+    /// size goes first and the fixed sizes stay, so Prebid and direct line items on them keep
+    /// matching; `includeReservationSizes: false` sends the adaptive size alone, as on Android.
+    internal static func requestSizes(
+        adaptiveSize: AdSize,
+        gamConfig: RemoteAdConfiguration.GamConfig,
+        includeFluid: Bool
+    ) -> [NSValue] {
+        let reservationSizes = gamConfig.adSizes
+            .compactMap { CGSize.from(string: $0) }
+            .map { nsValue(for: adSizeFor(cgSize: $0)) }
+        let sizes: [NSValue]
+        if let adaptive = gamConfig.adaptiveBannerConfig, adaptive.enabled {
+            sizes = [nsValue(for: adaptiveSize)]
+                + (adaptive.includeReservationSizes == false ? [] : reservationSizes)
+        } else {
+            sizes = reservationSizes
+        }
+        return sizes + (includeFluid ? [nsValue(for: AdSizeFluid)] : [])
     }
 
     /// Resolved lazy loading: the ad config, then ``defaultLazyLoad``.

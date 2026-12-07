@@ -266,6 +266,53 @@ final class VisibilityGateSignalTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(ad.prefetchCount, 1,
                        "a slot 56pt below the fold is inside a 200pt prefetch margin")
     }
+
+    // MARK: - Slot-sized clipping wrappers (Android #33)
+
+    /// A 600pt scroll view at the top of an 844pt screen, so the scroll viewport's bottom edge
+    /// (600) and the window's (844) differ. The ad sits inside `wrappers` slot-sized views that
+    /// clip, like a bridge's host view or a list cell.
+    private func adInClippingWrappers(_ wrappers: Int, belowViewport distance: CGFloat) -> VisibilityGateTests.ProbeView {
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        scroll.contentSize = CGSize(width: 390, height: 3000)
+        // No safe-area inset: it would shift the content down and blur the distances below.
+        scroll.contentInsetAdjustmentBehavior = .never
+        window.addSubview(scroll)
+        window.isHidden = false
+        var parent: UIView = scroll
+        var frame = CGRect(x: 0, y: 600 + distance, width: 300, height: 250)
+        for _ in 0..<wrappers {
+            let wrapper = UIView(frame: frame)
+            wrapper.clipsToBounds = true
+            parent.addSubview(wrapper)
+            parent = wrapper
+            frame = CGRect(origin: .zero, size: frame.size)
+        }
+        let ad = VisibilityGateTests.ProbeView(frame: frame)
+        ad.prefetchMarginPoints = 200
+        parent.addSubview(ad)
+        settle()
+        return ad
+    }
+
+    func testSlotSizedClippingWrappersDoNotCutThePrefetchMarginToZero() {
+        // Android clipped the widened ad rect to every ancestor, so a slot-sized wrapper cut the
+        // margin to nothing and slots loaded only once on screen. iOS widens each ancestor instead.
+        let ad = adInClippingWrappers(2, belowViewport: 150)
+
+        XCTAssertEqual(ad.prefetchCount, 1,
+                       "150pt below the scroll viewport is inside a 200pt margin, wrappers or not")
+    }
+
+    func testThePrefetchMarginIsMeasuredFromTheScrollViewportNotTheWindow() {
+        // 250pt below the scroll viewport (y 850) is still within 200pt of the window's bottom
+        // edge (844), so measuring from the window would wrongly admit it.
+        let ad = adInClippingWrappers(2, belowViewport: 250)
+
+        XCTAssertEqual(ad.prefetchCount, 0,
+                       "250pt below the scroll viewport is outside a 200pt margin")
+    }
 }
 
 /// The gate that runs when a refresh is about to be spent.
