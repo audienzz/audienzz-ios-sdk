@@ -733,6 +733,7 @@ public class Audienzz: NSObject {
 
     private func setupPrebid(_ companyId: String, appVolume: Float = 0) {
         AUEventsManager.shared.configure(companyId: companyId)
+        AUOwnCampaigns.shared.refreshIfStale()
         Prebid.shared.prebidServerAccountId = prebidServerAccountId
         markPrebidConfigured()
         Prebid.shared.customStatusEndpoint = customStatusEndpoint
@@ -749,6 +750,7 @@ public class Audienzz: NSObject {
         appVolume: Float = 0
     ) {
         AUEventsManager.shared.configure(companyId: companyId)
+        AUOwnCampaigns.shared.refreshIfStale()
         Prebid.shared.prebidServerAccountId = prebidServerAccountId
         markPrebidConfigured()
         Prebid.shared.customStatusEndpoint = prebidStatusUrl

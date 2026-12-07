@@ -127,8 +127,36 @@ public class AURemoteConfigBannerView: VisibleView {
         let includeFluid: Bool
         /// Decides which constraints the banner was built with.
         let hostSizesContainer: Bool
+        /// Clear distance and refresh on return, as resolved.
+        let slotDistance: SlotDistanceSettings?
     }
     private var activeLoadKey: LoadKey?
+
+    /// Everything one accepted load resolved, kept so a cleared slot can be rebuilt exactly as it
+    /// was built (same ad config, sizes, container and screen). The host objects are weak: this
+    /// view does not own them.
+    private struct BuildPlan {
+        let remoteConfig: RemoteAdConfiguration
+        let gadSize: AdSize
+        var initialLayoutSize: CGSize
+        let includeFluid: Bool
+        weak var container: UIView?
+        weak var rootViewController: UIViewController?
+        weak var delegate: GoogleMobileAds.BannerViewDelegate?
+        let key: LoadKey
+    }
+    private var activePlan: BuildPlan?
+
+    /// Clear distance and refresh on return of the current banner (see
+    /// ``resolvedSlotDistanceSettings(for:)``); `nil` when neither is on.
+    private var slotZones: AUSlotDistanceZones?
+
+    /// The size the slot shows now: the placeholder until a creative reports its own. A cleared
+    /// slot is rebuilt at this size, so the page does not move.
+    private var slotSize: CGSize = .zero
+
+    /// Test seam: called with every banner this view builds, before `createAd`.
+    internal var onBannerBuilt: ((AUBannerView) -> Void)?
 
     /// Bumped by every accepted load and every retirement. Asynchronous callbacks captured by a
     /// previous banner (`onLoadRequest`, `onAdSizeChanged`) compare against it and stand down, so a
@@ -215,7 +243,6 @@ public class AURemoteConfigBannerView: VisibleView {
         }
 
         let gadSize: AdSize
-        var isAnchored = false
 
         if let adaptiveBannerConfig = remoteConfig.gamConfig.adaptiveBannerConfig, adaptiveBannerConfig.enabled {
             let adWidth: CGFloat = switch adaptiveBannerConfig.widthStrategy {
@@ -230,7 +257,6 @@ public class AURemoteConfigBannerView: VisibleView {
                 // 50-150 pt, at most 20% of the screen height. Fixed-size creatives (e.g. a Prebid
                 // 320x50) still serve into it; verified 2026-11-30 with the bordertest line item.
                 gadSize = largeAnchoredAdaptiveBanner(width: adWidth)
-                isAnchored = true
             } else if let maxHeight = adaptiveBannerConfig.maxHeight {
                 gadSize = inlineAdaptiveBanner(width: adWidth, maxHeight: maxHeight)
             } else {
@@ -266,7 +292,8 @@ public class AURemoteConfigBannerView: VisibleView {
             lazyLoad: resolvedLazyLoad(for: remoteConfig),
             prefetchMarginPoints: resolvedPrefetchMarginPoints(for: remoteConfig),
             includeFluid: includeFluid,
-            hostSizesContainer: self.hostSizesContainer
+            hostSizesContainer: self.hostSizesContainer,
+            slotDistance: resolvedSlotDistanceSettings(for: remoteConfig, log: true)
         )
         // An identical repeat is a no-op, not a second banner. React Native re-runs this whenever
         // any prop changes, and a publisher may call it from a layout pass that fires more than
@@ -282,8 +309,28 @@ public class AURemoteConfigBannerView: VisibleView {
         }
         // Anything else is an intentional replacement: retire first, then build.
         retireCurrentBanner(reason: bannerView == nil ? "first load" : "replaced")
+        // A new load gets a new collapsible request id; a cleared slot that rebuilds keeps it.
         collapsibleRequestId = UUID().uuidString
-        activeLoadKey = requestedKey
+        build(BuildPlan(
+            remoteConfig: remoteConfig, gadSize: gadSize, initialLayoutSize: initialLayoutSize,
+            includeFluid: includeFluid, container: container, rootViewController: rootViewController,
+            delegate: delegate, key: requestedKey
+        ), continuesSlot: false)
+    }
+
+    /// Builds the banner for an accepted load, or rebuilds a cleared slot (`continuesSlot`). The
+    /// previous banner must already be retired.
+    @MainActor
+    private func build(_ plan: BuildPlan, continuesSlot: Bool) {
+        guard let container = plan.container, let rootViewController = plan.rootViewController else { return }
+        let remoteConfig = plan.remoteConfig
+        let gadSize = plan.gadSize
+        let initialLayoutSize = plan.initialLayoutSize
+        let includeFluid = plan.includeFluid
+        let delegate = plan.delegate
+        activeLoadKey = plan.key
+        activePlan = plan
+        slotSize = initialLayoutSize
         loadGeneration += 1
         let generation = loadGeneration
         AUAdTrace.log(placement: adConfigId, load: generation, event: .ownerAccepted)
@@ -295,20 +342,11 @@ public class AURemoteConfigBannerView: VisibleView {
         // layout can grow when an inline banner reports its height later.
         gamBanner.adSizeDelegate = delegate as? AdSizeDelegate
         gamBanner.adUnitID = remoteConfig.gamConfig.adUnitPath
-        let reservationSizes = remoteConfig.gamConfig.adSizes
-            .compactMap { CGSize.from(string: $0) }
-            .map { nsValue(for: adSizeFor(cgSize: $0)) }
-        // `validAdSizes` is what the request sends, so an anchored size that is only `adSize` never
-        // reaches GAM (seen as `320x50|320x100` in the request). Anchored puts its adaptive size
-        // first; the fixed sizes stay so Prebid / direct line items on them keep matching, unless
-        // the backend sets `includeReservationSizes: false` (then the adaptive size alone, as on
-        // Android). Inline adaptive is unchanged.
-        let requestSizes: [NSValue] = isAnchored
-            ? [nsValue(for: gadSize)]
-                + (remoteConfig.gamConfig.adaptiveBannerConfig?.includeReservationSizes == false ? [] : reservationSizes)
-            : reservationSizes
-        gamBanner.validAdSizes = requestSizes
-            + (includeFluid ? [nsValue(for: AdSizeFluid)] : [])
+        gamBanner.validAdSizes = Self.requestSizes(
+            adaptiveSize: gadSize,
+            gamConfig: remoteConfig.gamConfig,
+            includeFluid: includeFluid
+        )
 
         let gamRequest = AdManagerRequest()
         let ppid = PPIDManager.shared.getPPID()
@@ -356,6 +394,9 @@ public class AURemoteConfigBannerView: VisibleView {
         bannerView.smartRefresh = true
         bannerView.prefetchMarginPoints = resolvedPrefetchMarginPoints(for: remoteConfig)
 
+        bannerView.continuesSlot = continuesSlot
+        installSlotDistance(plan.key.slotDistance, on: bannerView, generation: generation)
+
         bannerView.addAdditionalSize(sizes: Array(sortedSizes.dropFirst()))
         bannerView.videoParameters = videoParameters
         bannerView.bannerParameters = bannerParameters
@@ -375,6 +416,7 @@ public class AURemoteConfigBannerView: VisibleView {
         // Before createAd: a stop requested while config was resolving must be in place before the
         // banner can issue its first request.
         applyPendingPublisherState(to: bannerView)
+        onBannerBuilt?(bannerView)
 
         // Installed BEFORE createAd, which may issue the first request itself (an eager banner).
         bannerView.onLoadRequest = { [weak self] gamRequest in
@@ -416,9 +458,9 @@ public class AURemoteConfigBannerView: VisibleView {
         // as the creative.
         let bannerWidthConstraint = includeFluid
             ? bannerView.widthAnchor.constraint(equalTo: container.widthAnchor)
-            : bannerView.widthAnchor.constraint(equalToConstant: gadSize.size.width)
+            : bannerView.widthAnchor.constraint(equalToConstant: initialLayoutSize.width)
         let bannerHeightConstraint = bannerView.heightAnchor.constraint(equalToConstant: initialLayoutSize.height)
-        let containerWidthConstraint = container.widthAnchor.constraint(equalToConstant: gadSize.size.width)
+        let containerWidthConstraint = container.widthAnchor.constraint(equalToConstant: initialLayoutSize.width)
         // The host owns the container's width: the RN bridge lets React Native size the
         // view (full width), and native callers pin it themselves (e.g. leading+trailing).
         // Pinning the container to the creative's own width at required priority forced it
@@ -449,6 +491,7 @@ public class AURemoteConfigBannerView: VisibleView {
         // the ad is neither clipped nor surrounded by blank space.
         bannerView.onAdSizeChanged = { [weak self, weak container] newSize in
             guard let self, self.loadGeneration == generation else { return }
+            self.slotSize = newSize
             // A fluid slot keeps the container's width; only the creative's height applies.
             if !includeFluid {
                 bannerWidthConstraint.constant = newSize.width
@@ -496,10 +539,16 @@ public class AURemoteConfigBannerView: VisibleView {
         NSLayoutConstraint.deactivate(ownedConstraints)
         ownedConstraints.removeAll()
         activeLoadKey = nil
+        activePlan = nil
         guard let banner = bannerView else { return }
         AUAdTrace.log(placement: adConfigId, load: loadGeneration, event: .ownerRetired, detail: reason)
         banner.onLoadRequest = nil
         banner.onAdSizeChanged = nil
+        // First: removing the banner below reports it detached, which is not a distance to act on.
+        banner.distanceObserver = nil
+        slotZones = nil
+        zonesCreativeLoadedAt = nil
+        clearConfirmPending = false
         // destroy() stops the refresh controller and deregisters from the coordinator; the
         // removal takes only our own subview out of a container we do not own.
         banner.destroy()
@@ -520,17 +569,179 @@ public class AURemoteConfigBannerView: VisibleView {
         }
     }
 
+    /// The sizes the GAM request sends (`sz`). `validAdSizes` is the whole list: Google does not add
+    /// the banner's own `adSize` to it, so an adaptive size that lives only in `adSize` never
+    /// reached GAM (requests showed the fixed sizes only). With adaptive banners on, the adaptive
+    /// size goes first and the fixed sizes stay, so Prebid and direct line items on them keep
+    /// matching; `includeReservationSizes: false` sends the adaptive size alone, as on Android.
+    internal static func requestSizes(
+        adaptiveSize: AdSize,
+        gamConfig: RemoteAdConfiguration.GamConfig,
+        includeFluid: Bool
+    ) -> [NSValue] {
+        let reservationSizes = gamConfig.adSizes
+            .compactMap { CGSize.from(string: $0) }
+            .map { nsValue(for: adSizeFor(cgSize: $0)) }
+        let sizes: [NSValue]
+        if let adaptive = gamConfig.adaptiveBannerConfig, adaptive.enabled {
+            sizes = [nsValue(for: adaptiveSize)]
+                + (adaptive.includeReservationSizes == false ? [] : reservationSizes)
+        } else {
+            sizes = reservationSizes
+        }
+        return sizes + (includeFluid ? [nsValue(for: AdSizeFluid)] : [])
+    }
+
     /// Resolved lazy loading: the ad config, then ``defaultLazyLoad``.
     internal func resolvedLazyLoad(for remoteConfig: RemoteAdConfiguration) -> Bool {
         !galleryMode && (remoteConfig.config.lazyLoad ?? Self.defaultLazyLoad)
     }
 
-    /// Resolved prefetch margin in points: the ad config's `prefetchDistanceDp`, then 200 pt.
+    /// Resolved prefetch margin in points: the ad config's `prefetchDistanceDp`, else none (`0`,
+    /// the slot loads when it enters the viewport). `null` used to mean a hidden 200 pt; the
+    /// backend migrates those placements to an explicit 200.
     internal func resolvedPrefetchMarginPoints(for remoteConfig: RemoteAdConfiguration) -> CGFloat {
         CGFloat(remoteConfig.config.prefetchDistancePt ?? Self.defaultPrefetchDistancePt)
     }
 
-    private static let defaultPrefetchDistancePt = 200
+    private static let defaultPrefetchDistancePt = 0
+
+    /// Clear distance and refresh on return, resolved from the ad config.
+    internal struct SlotDistanceSettings: Equatable {
+        /// The effective prefetch distance (points, ≥ 0).
+        let prefetch: CGFloat
+        /// What counts as "back" for refresh on return: `refreshOnReturnDistanceDp`, else `prefetch`.
+        let returnDistance: CGFloat
+        /// `clearDistanceDp` when valid, else `nil` (off).
+        let clear: CGFloat?
+        /// `refreshOnReturnMinSeconds`; `nil` = off.
+        let refreshOnReturnMinSeconds: TimeInterval?
+
+        var isActive: Bool { clear != nil || refreshOnReturnMinSeconds != nil }
+    }
+
+    /// `nil` when neither feature is on. Both are off in gallery mode (which has its own page
+    /// logic). A clear needs lazy loading: an eager placement (`lazyLoad: false`, what anchor and
+    /// sticky placements use) would be rebuilt with nothing to bring its ad back. A clear distance
+    /// that is not beyond both the prefetch and the return distance would clear a slot that is
+    /// about to load or refresh. Either way the clear distance is ignored (`config-invalid`), as on
+    /// Android. Refresh on return works for eager placements too.
+    internal func resolvedSlotDistanceSettings(
+        for remoteConfig: RemoteAdConfiguration, log: Bool = false
+    ) -> SlotDistanceSettings? {
+        guard !galleryMode else { return nil }
+        let config = remoteConfig.config
+        let prefetch = max(0, resolvedPrefetchMarginPoints(for: remoteConfig))
+        let returnDistance = config.refreshOnReturnDistancePt.map { CGFloat($0) } ?? prefetch
+        var clear = config.clearDistancePt.map { CGFloat($0) }
+        if let value = clear,
+           !(resolvedLazyLoad(for: remoteConfig) && value > prefetch && value > returnDistance) {
+            if log {
+                AUDiagnostics.log("slot", "config-invalid", [
+                    ("slot", adConfigId), ("clearDistanceDp", Int(value)),
+                    ("prefetchDistanceDp", Int(prefetch)), ("returnDistanceDp", Int(returnDistance)),
+                ])
+            }
+            clear = nil
+        }
+        let settings = SlotDistanceSettings(
+            prefetch: prefetch, returnDistance: returnDistance, clear: clear,
+            refreshOnReturnMinSeconds: config.refreshOnReturnMinSeconds
+        )
+        return settings.isActive ? settings : nil
+    }
+
+    // MARK: - Clear distance and refresh on return
+
+    /// Watches the banner's distance to the visible area when either feature is on; otherwise
+    /// installs nothing, and the banner measures nothing.
+    private func installSlotDistance(
+        _ settings: SlotDistanceSettings?, on banner: AUBannerView, generation: Int
+    ) {
+        guard let settings else { return }
+        banner.returnRefreshMinSeconds = settings.refreshOnReturnMinSeconds
+        banner.returnRefreshOffscreen = settings.returnDistance > 0
+        slotZones = AUSlotDistanceZones(returnDistance: settings.returnDistance, clearDistance: settings.clear)
+        banner.distanceObserver = { [weak self, weak banner] distance in
+            guard let self, let banner, self.loadGeneration == generation else { return }
+            self.slotDistanceChanged(distance, banner: banner, generation: generation)
+        }
+    }
+
+    private func slotDistanceChanged(_ distance: CGFloat, banner: AUBannerView, generation: Int) {
+        // Only while the slot's page is the one in front: a page away (or leaving) and a backgrounded
+        // app have their own release and recovery.
+        guard banner.screenActive, !banner.holdPending, !banner.refreshController.isDestroyed,
+              !Audienzz.shared.isAppBackgrounded, var zones = slotZones else { return }
+        // Something to clear once the slot has started loading: an auction or a creative. Not
+        // while a clear waits for confirmation, which re-arms itself if it stands down.
+        if banner.initialLoadRequested, !zones.clearArmed, !clearConfirmPending { zones.armClear() }
+        // Each creative's own first approach is not a return.
+        if banner.creativeLoadedAt != zonesCreativeLoadedAt {
+            zonesCreativeLoadedAt = banner.creativeLoadedAt
+            zones.creativeLoaded()
+        }
+        let edges = zones.update(distance: distance)
+        slotZones = zones
+        for edge in edges {
+            switch edge {
+            case .returned:
+                banner.slotReturned()
+            case .leftReturn:
+                banner.slotLeftReturnDistance()
+            case .exceededClear:
+                confirmClear(banner: banner, generation: generation)
+            }
+        }
+    }
+
+    /// How long a slot has to stay beyond the clear distance before it is cleared. A page's first
+    /// layout pass or a navigation transition can put a slot far away for a moment (seen on a demo
+    /// screen: both slots measured 6393 pt away while it was pushed, one of them ending up on
+    /// screen). Clearing is not urgent, so it is confirmed against the geometry a moment later.
+    internal var clearConfirmDelay: TimeInterval = 0.5
+    private var clearConfirmPending = false
+    /// The creative ``slotZones`` last saw (`AUBannerView.creativeLoadedAt`).
+    private var zonesCreativeLoadedAt: TimeInterval?
+
+    /// Re-measures after ``clearConfirmDelay`` and clears only if the slot is still beyond the
+    /// clear distance on an active page; otherwise the clear is re-armed. Also keeps the rebuild
+    /// out of the banner's own visibility evaluation, which must not see itself retired halfway.
+    private func confirmClear(banner: AUBannerView, generation: Int) {
+        clearConfirmPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + clearConfirmDelay) { [weak self, weak banner] in
+            guard let self, self.loadGeneration == generation else { return }
+            self.clearConfirmPending = false
+            guard let banner, let clearDistance = self.slotZones?.clearDistance else { return }
+            let distance = banner.currentDistanceToVisibleArea()
+            // Hidden or detached (infinite) is no information: a hidden slot is never cleared.
+            guard distance.isFinite, distance > clearDistance, banner.screenActive, !banner.holdPending,
+                  !banner.refreshController.isDestroyed, !Audienzz.shared.isAppBackgrounded else {
+                self.slotZones?.armClear()
+                return
+            }
+            self.resetSlot(distance: distance)
+        }
+    }
+
+    /// Clear: destroys the banner (its GAM view goes with it, which ends OMID) and builds a fresh,
+    /// unloaded one in its place at the size the slot showed, with the same ad config and
+    /// ``requestContext``. Nothing is requested until the new banner's own lazy trigger fires
+    /// (back within the prefetch distance); that first auction continues the slot.
+    @MainActor
+    internal func resetSlot(distance: CGFloat) {
+        guard var plan = activePlan, let banner = bannerView, plan.container != nil,
+              plan.rootViewController != nil else { return }
+        // Same keys as Android; an infinite distance (hidden, detached) is left out.
+        AUDiagnostics.log("slot", "clear", [
+            ("slot", adConfigId),
+            ("distanceDp", distance.isFinite ? Int(distance) : nil),
+            ("ageMs", banner.creativeLoadedAt.map { Int((banner.uptime() - $0) * 1000) }),
+        ])
+        if slotSize.width > 0, slotSize.height > 0 { plan.initialLayoutSize = slotSize }
+        retireCurrentBanner(reason: "cleared")
+        build(plan, continuesSlot: true)
+    }
 
     /// Remote-config banners defer their auction until the slot approaches the viewport unless the
     /// ad config asks otherwise.
