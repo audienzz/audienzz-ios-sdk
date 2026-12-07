@@ -624,7 +624,7 @@ extension AUBannerView {
                 creativeId: creativeId
             )
             self.isInitialAutorefresh = false
-            // A zero-price own campaign (publisher self-booking) gets au_own=1 so GAM can serve it
+            // A zero-price own campaign (publisher self-booking) gets au_mediationExcl=1 so GAM can serve it
             // above AdX. Its creative id has to be read from the Prebid cache, so this can wait up
             // to AUOwnCampaigns.lookupTimeout; every other auction continues synchronously.
             AUOwnCampaigns.shared.resolve(targeting: rawTargeting) { [weak self] ownCampaign in

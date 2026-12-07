@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-- **Own campaigns can win in GAM (`au_own=1`).** Publisher self-bookings and other own campaigns
+- **Own campaigns can win in GAM (`au_mediationExcl=1`).** Publisher self-bookings and other own campaigns
   (Xandr priority >= 17 or roadblock) win Xandr at a price of zero, so they reached GAM as
   `hb_pb=0.00` and lost to AdX. A zero-price Xandr win whose creative is on the
-  mediation-excluded list (the list htag uses, refreshed every 30 minutes) now adds `au_own=1` to
-  the GAM request, for a sponsorship line item to serve. The creative id is read from the bid's Prebid cache entry, only for these wins and for at most 1 s. Needs the `au_own` key and the line
+  mediation-excluded list (the list htag uses, refreshed every 30 minutes) now adds `au_mediationExcl=1` to
+  the GAM request, for a sponsorship line item to serve. The creative id is read from the bid's Prebid cache entry, only for these wins and for at most 1 s. Needs the `au_mediationExcl` key and the line
   item in GAM; until then the key has no effect. See `docs/ad-request-targeting.md`.
 
 ## 0.4.8

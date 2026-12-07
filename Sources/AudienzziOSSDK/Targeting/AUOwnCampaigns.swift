@@ -6,7 +6,7 @@ import GoogleMobileAds
 /// GAM loses to AdX: the campaign wins Xandr but never shows.
 ///
 /// On web, htag removes these creatives from mediation via the same list. The SDK instead marks the
-/// GAM request with `au_own=1` when such a creative wins, so a sponsorship line item in GAM
+/// GAM request with `au_mediationExcl=1` when such a creative wins, so a sponsorship line item in GAM
 /// targeting that key serves the Prebid creative above AdX. All `hb_*` keys stay as they are.
 ///
 /// The list is global (not per publisher): ws-appnexus-proxy serves it as a JSON array of Xandr
@@ -22,7 +22,7 @@ import GoogleMobileAds
 final class AUOwnCampaigns {
     static let shared = AUOwnCampaigns()
 
-    static let key = "au_own"
+    static let key = "au_mediationExcl"
     static let value = "1"
     static let listURL = URL(string: "https://api.adnz.co/api/ws-appnexus-proxy/creatives/mediation-excluded")!
 
@@ -200,7 +200,7 @@ final class AUOwnCampaigns {
         return nil
     }
 
-    /// Sets or clears `au_own`. Always clears first: the key is SDK-owned, so neither a publisher
+    /// Sets or clears `au_mediationExcl`. Always clears first: the key is SDK-owned, so neither a publisher
     /// value nor a previous auction's value may survive.
     static func apply(_ isOwnCampaign: Bool, to request: AdManagerRequest) {
         var targeting = request.customTargeting ?? [:]

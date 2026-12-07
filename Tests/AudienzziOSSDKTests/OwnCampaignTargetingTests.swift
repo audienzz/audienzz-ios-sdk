@@ -4,7 +4,7 @@ import GoogleMobileAds
 import PrebidMobile
 @testable import AudienzziOSSDK
 
-/// `au_own=1` is a contract with ad-ops: a GAM sponsorship line item targets it to serve zero-price
+/// `au_mediationExcl=1` is a contract with ad-ops: a GAM sponsorship line item targets it to serve zero-price
 /// own campaigns (publisher self-bookings) above AdX. Getting it wrong either hides those campaigns
 /// (the original bug) or lets any zero bid beat AdX.
 final class OwnCampaignTargetingTests: AudienzzLifecycleTestCase {
@@ -76,7 +76,7 @@ final class OwnCampaignTargetingTests: AudienzzLifecycleTestCase {
 
     func testZeroPriceXandrWinOfAListedCreativeIsTagged() {
         let sent = gamRequest(prebid: Self.xandrTargeting(pb: "0.00"))
-        XCTAssertEqual(sent?.customTargeting?["au_own"] as? String, "1")
+        XCTAssertEqual(sent?.customTargeting?["au_mediationExcl"] as? String, "1")
         XCTAssertEqual(sent?.customTargeting?["hb_pb"] as? String, "0.00", "Prebid's keys are untouched")
         XCTAssertEqual(cacheRequests.map(\.absoluteString),
                        ["https://zne2-ib.adnxs.com/prebid/cache?uuid=8024-5590"])
@@ -86,12 +86,12 @@ final class OwnCampaignTargetingTests: AudienzzLifecycleTestCase {
         cacheBody = #"{"adm":"x","crid":"123"}"#.data(using: .utf8)
         let sent = gamRequest(prebid: Self.xandrTargeting(pb: "0.00"))
         XCTAssertNotNil(sent, "the request must still reach GAM")
-        XCTAssertNil(sent?.customTargeting?["au_own"])
+        XCTAssertNil(sent?.customTargeting?["au_mediationExcl"])
     }
 
     func testPricedOrNonXandrWinsSkipTheLookup() {
-        XCTAssertNil(gamRequest(prebid: Self.xandrTargeting(pb: "1.20"))?.customTargeting?["au_own"])
-        XCTAssertNil(gamRequest(prebid: Self.xandrTargeting(pb: "0.00", bidder: "rubicon"))?.customTargeting?["au_own"])
+        XCTAssertNil(gamRequest(prebid: Self.xandrTargeting(pb: "1.20"))?.customTargeting?["au_mediationExcl"])
+        XCTAssertNil(gamRequest(prebid: Self.xandrTargeting(pb: "0.00", bidder: "rubicon"))?.customTargeting?["au_mediationExcl"])
         XCTAssertTrue(cacheRequests.isEmpty, "only a zero-price Xandr win costs a cache request")
     }
 
@@ -102,12 +102,12 @@ final class OwnCampaignTargetingTests: AudienzzLifecycleTestCase {
         }
         let sent = gamRequest(prebid: Self.xandrTargeting(pb: "0.00"))
         XCTAssertNotNil(sent, "a slow cache must not hold the GAM request")
-        XCTAssertNil(sent?.customTargeting?["au_own"])
+        XCTAssertNil(sent?.customTargeting?["au_mediationExcl"])
     }
 
     func testPublisherValueIsStripped() {
-        let sent = gamRequest(prebid: Self.xandrTargeting(pb: "2.00"), publisher: ["au_own": "1"])
-        XCTAssertNil(sent?.customTargeting?["au_own"])
+        let sent = gamRequest(prebid: Self.xandrTargeting(pb: "2.00"), publisher: ["au_mediationExcl": "1"])
+        XCTAssertNil(sent?.customTargeting?["au_mediationExcl"])
     }
 
     func testParsesListAndCacheEntry() {
