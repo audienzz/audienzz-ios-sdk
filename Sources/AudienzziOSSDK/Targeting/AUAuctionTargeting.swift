@@ -1,5 +1,6 @@
 import Foundation
 import GoogleMobileAds
+import PrebidMobile
 
 /// How one auction's GAM custom targeting is assembled, and kept intact through Prebid.
 ///
@@ -7,7 +8,8 @@ import GoogleMobileAds
 /// publisher can never remove or override the SDK's.
 /// - Layers, later winning a name clash: the publisher's per-request keys (the request passed to
 ///   `createAd`), then the current global targeting (`AUTargeting.addGlobalTargeting`), then the
-///   SDK's own keys (`au_sdk`, `isIFAavailable`, reserved keys, and the per-slot counters).
+///   ad's own key-values (``AUSlotTargeting``), then the SDK's own keys (`au_sdk`,
+///   `isIFAavailable`, reserved keys, and the per-slot counters).
 /// - Assembled on a COPY for every auction. The publisher's request object is never modified, so
 ///   one request can serve several ads, and a global key-value added or removed after the ad was
 ///   created reaches its next auction instead of being frozen at `createAd`.
@@ -17,9 +19,21 @@ import GoogleMobileAds
 enum AUAuctionTargeting {
 
     /// The publisher's request plus current global targeting and the SDK's keys, as a new object.
-    static func request(from publisherRequest: AdManagerRequest) -> AdManagerRequest {
+    static func request(from publisherRequest: AdManagerRequest, slot: AUSlotTargeting? = nil) -> AdManagerRequest {
         let copy = publisherRequest.copy() as! AdManagerRequest
-        return AUTargeting.shared.customTargetingManager.applyToGamRequest(request: copy)
+        return AUTargeting.shared.customTargetingManager.applyToGamRequest(
+            request: copy, slotTargeting: slot?.gamTargeting ?? [:])
+    }
+
+    /// The Prebid side of the same auction: the slot's key-values on its Prebid ad unit, merged with
+    /// the current global ones (see ``AUSlotTargeting``). Call right before `fetchDemand`.
+    static func prepareDemand(_ adUnit: AdUnit?, slot: AUSlotTargeting?) {
+        guard let adUnit else { return }
+        guard let slot else {
+            adUnit.setGlobalOrtbConfig(nil)
+            return
+        }
+        slot.apply(to: adUnit)
     }
 
     /// Keys only the SDK sets. Restored after Prebid unconditionally.

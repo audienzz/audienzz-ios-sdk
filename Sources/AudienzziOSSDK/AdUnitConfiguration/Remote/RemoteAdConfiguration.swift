@@ -211,7 +211,16 @@ public struct RemoteAdConfiguration: Codable {
     public let prebidConfig: PrebidConfig
     /// Read leniently: a malformed block must not drop the whole ad config.
     public let anchorConfig: AnchorConfig?
-    
+    /// Key-values for this placement, e.g. `{"position": "wideboard_3"}` or
+    /// `{"position": ["a", "b"]}`, sent with every auction of an ad built from this config (GAM
+    /// and Prebid; see ``AUSlotTargeting``). Entries that are not a string or a list of strings are
+    /// dropped; a malformed field never fails the config.
+    public let targeting: [String: [String]]?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, config, gamConfig, prebidConfig, targeting, anchorConfig
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         
@@ -231,5 +240,32 @@ public struct RemoteAdConfiguration: Codable {
         self.gamConfig = try container.decode(GamConfig.self, forKey: .gamConfig)
         self.prebidConfig = try container.decode(PrebidConfig.self, forKey: .prebidConfig)
         self.anchorConfig = (try? container.decodeIfPresent(AnchorConfig.self, forKey: .anchorConfig)) ?? nil
+        let targeting = (try? container.decodeIfPresent([String: LossyStrings].self, forKey: .targeting))?
+            .compactMapValues { $0.values.isEmpty ? nil : $0.values }
+        self.targeting = targeting?.isEmpty == false ? targeting : nil
+    }
+
+    /// A string or a list of strings; anything else (and non-string list items) becomes empty.
+    private struct LossyStrings: Decodable {
+        let values: [String]
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let value = try? container.decode(String.self) {
+                values = [value]
+            } else if let list = try? container.decode([LossyString].self) {
+                values = list.compactMap(\.value)
+            } else {
+                values = []
+            }
+        }
+    }
+
+    private struct LossyString: Decodable {
+        let value: String?
+
+        init(from decoder: Decoder) throws {
+            value = try? decoder.singleValueContainer().decode(String.self)
+        }
     }
 }

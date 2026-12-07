@@ -64,6 +64,17 @@
   (one object or an array of the backend JSON; same id replaces, not cached). For bridges that fetch
   the configs themselves, such as the Flutter plugin, so `AUAnchoredBannerView` can read them.
 - Objective-C names of the anchor enums: `AUAnchoredBannerPosition`, `AUAnchoredBannerControlStyle`.
+- **Per-slot key-values.** `addSlotTargeting(key:value:)`, `addSlotTargeting(key:values:)`,
+  `setSlotTargeting` (replace all), `updateSlotTargeting`, `removeSlotTargeting`, `clearSlotTargeting` and `getSlotTargeting` on every
+  original ad view, `AURemoteConfigBannerView` and `AURemoteConfigInterstitial` (the
+  `AUSlotTargetingOwner` protocol; from Objective-C, the same calls on `slotTargeting`). Sent with
+  every auction to GAM (over global targeting, under the SDK's keys) and to Prebid through the Prebid
+  ad unit's own global ORTB config, as `app.content.keywords` combined with the global key-values so
+  the slot does not drop them. Remote-config ads also read a top-level `targeting` object from the
+  ad config (string or list of strings per key); the app's keys win. See
+  `docs/ad-request-targeting.md`.
+- **Removing global targeting now reaches Prebid.** Removing the last `addGlobalTargeting` key, or
+  `clearGlobalTargeting`, left the previous `app.content.keywords` in every later bid request.
 
 ## 0.4.8
 

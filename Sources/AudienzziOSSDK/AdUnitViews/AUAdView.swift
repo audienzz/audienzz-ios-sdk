@@ -21,9 +21,13 @@ typealias GAMRequest = GoogleMobileAds.AdManagerRequest
 typealias PrebidAdFormat = PrebidMobile.AdFormat
 
 @objcMembers
-public class AUAdView: VisibleView {
+public class AUAdView: VisibleView, AUSlotTargetingOwner {
     /// SDK-owned logical slot identity; adapters retain it across native replacements.
     public lazy var requestContext = AUAdRequestContext()
+
+    /// This ad's own key-values, sent to GAM and Prebid with every auction next to the global
+    /// targeting. See ``AUSlotTargeting`` and ``AUSlotTargetingOwner``.
+    public internal(set) var slotTargeting = AUSlotTargeting()
 
     var isLazyLoaded: Bool = false
     private(set) var isLazyLoad: Bool

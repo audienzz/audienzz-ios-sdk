@@ -36,7 +36,11 @@ extension AUMultiplatformView {
         makeRequestEvent()
         let publisherRequest = gamRequest
         let gamRequest: AnyObject = (publisherRequest as? AdManagerRequest)
-            .map { AUAuctionTargeting.request(from: $0) } ?? publisherRequest
+            .map { AUAuctionTargeting.request(from: $0, slot: slotTargeting) } ?? publisherRequest
+        // The publisher builds the PrebidRequest, so it is only touched when this ad has key-values.
+        if let ortb = slotTargeting.prebidOrtb(globalOrtb: Targeting.shared.getGlobalORTBConfig()) {
+            prebidRequest.setGlobalORTBConfig(ortb)
+        }
         let prebidGuard = (gamRequest as? AdManagerRequest).map { AUAuctionTargeting.PrebidGuard($0) }
         adUnit.fetchDemand(adObject: gamRequest, request: prebidRequest) {
             [weak self] info in

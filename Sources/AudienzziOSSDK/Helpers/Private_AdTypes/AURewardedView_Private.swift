@@ -36,7 +36,8 @@ extension AURewardedView {
 
     override func fetchRequest(_ gamRequest: AdManagerRequest) {
         guard adUnit != nil, let generation = fullscreenDemand.begin() else { return }
-        let gamRequest = AUAuctionTargeting.request(from: gamRequest)
+        let gamRequest = AUAuctionTargeting.request(from: gamRequest, slot: slotTargeting)
+        AUAuctionTargeting.prepareDemand(adUnit, slot: slotTargeting)
         let prebidGuard = AUAuctionTargeting.PrebidGuard(gamRequest)
         prebidWinningBidder = nil
         // Mint the auction id up front so bidRequest and every later event of this auction share it.
