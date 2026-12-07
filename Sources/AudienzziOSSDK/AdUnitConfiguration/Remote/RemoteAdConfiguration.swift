@@ -184,10 +184,33 @@ public struct RemoteAdConfiguration: Codable {
         }
     }
     
+    /// Anchor ad settings (prototype; the backend field does not exist yet). Every value is
+    /// optional; publisher-set values on `AUAnchoredBannerView` win.
+    public struct AnchorConfig: Codable {
+        public struct ColorPair: Codable {
+            public let light: String?
+            public let dark: String?
+        }
+        public struct Colors: Codable {
+            public let background: ColorPair?
+            public let hairline: ColorPair?
+            public let tab: ColorPair?
+            public let icon: ColorPair?
+        }
+        /// `BOTTOM` / `TOP`
+        public let position: String?
+        /// `NONE` / `COLLAPSE` / `CLOSE`
+        public let control: String?
+        public let collapsible: Bool?
+        public let colors: Colors?
+    }
+
     public let id: String
     public let config: Config
     public let gamConfig: GamConfig
     public let prebidConfig: PrebidConfig
+    /// Read leniently: a malformed block must not drop the whole ad config.
+    public let anchorConfig: AnchorConfig?
     
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -207,5 +230,6 @@ public struct RemoteAdConfiguration: Codable {
         self.config = try container.decode(Config.self, forKey: .config)
         self.gamConfig = try container.decode(GamConfig.self, forKey: .gamConfig)
         self.prebidConfig = try container.decode(PrebidConfig.self, forKey: .prebidConfig)
+        self.anchorConfig = (try? container.decodeIfPresent(AnchorConfig.self, forKey: .anchorConfig)) ?? nil
     }
 }

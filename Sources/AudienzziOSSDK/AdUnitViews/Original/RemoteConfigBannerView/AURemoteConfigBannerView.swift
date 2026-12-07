@@ -99,6 +99,14 @@ public class AURemoteConfigBannerView: VisibleView {
     private var bannerView: AUBannerView?
     internal var loadGoogle: (AdManagerBannerView, Request) -> Void = { $0.load($1) }
 
+    /// Google collapsible banner placement (`"bottom"` / `"top"`), or `nil` for a normal banner.
+    /// Only Google demand can expand; a Prebid or direct creative serves as a plain banner.
+    /// Set by ``AUAnchoredBannerView``; the backend has no field for it yet.
+    @objc public var collapsiblePlacement: String?
+    /// One id per load (not per refresh): Google expands a collapsible banner only for the first
+    /// request carrying a given `collapsible_request_id`, so SDK refreshes stay collapsed.
+    private var collapsibleRequestId = UUID().uuidString
+
     /// Exactly the constraints this class activated, so retiring a banner cannot deactivate a
     /// constraint the publisher put on their own container or on its other children.
     private var ownedConstraints: [NSLayoutConstraint] = []
@@ -243,7 +251,13 @@ public class AURemoteConfigBannerView: VisibleView {
             default: adaptiveBannerConfig.customWidth ?? 0
             }
 
-            if let maxHeight = adaptiveBannerConfig.maxHeight {
+            if adaptiveBannerConfig.type?.uppercased() == "ANCHORED" {
+                // The backend has offered ANCHORED since V2.4, but iOS used to fall through to
+                // inline. Large anchored replaces the deprecated currentOrientationAnchored size:
+                // 50-150 pt, at most 20% of the screen height. Fixed-size creatives (e.g. a Prebid
+                // 320x50) still serve into it; verified 2026-11-30 with the bordertest line item.
+                gadSize = largeAnchoredAdaptiveBanner(width: adWidth)
+            } else if let maxHeight = adaptiveBannerConfig.maxHeight {
                 gadSize = inlineAdaptiveBanner(width: adWidth, maxHeight: maxHeight)
             } else {
                 gadSize = currentOrientationInlineAdaptiveBanner(width: adWidth)
@@ -295,6 +309,8 @@ public class AURemoteConfigBannerView: VisibleView {
         }
         // Anything else is an intentional replacement: retire first, then build.
         retireCurrentBanner(reason: bannerView == nil ? "first load" : "replaced")
+        // A new load gets a new collapsible request id; a cleared slot that rebuilds keeps it.
+        collapsibleRequestId = UUID().uuidString
         build(BuildPlan(
             remoteConfig: remoteConfig, gadSize: gadSize, initialLayoutSize: initialLayoutSize,
             includeFluid: includeFluid, container: container, rootViewController: rootViewController,
@@ -424,6 +440,14 @@ public class AURemoteConfigBannerView: VisibleView {
                 // Restore the adaptive request descriptor without adSize's implicit request.
                 // The outer AUBannerView keeps its nonzero lazy-loading placeholder.
                 gamBanner.resize(gadSize)
+            }
+            if let placement = self.collapsiblePlacement {
+                let extras = Extras()
+                extras.additionalParameters = [
+                    "collapsible": placement,
+                    "collapsible_request_id": self.collapsibleRequestId,
+                ]
+                request.register(extras)
             }
             self.loadGoogle(gamBanner, request)
         }
