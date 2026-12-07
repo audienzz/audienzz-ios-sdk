@@ -68,4 +68,9 @@ internal enum AURefreshRequestReason: String {
 
     /// A bounded retry after a failed request.
     case loadRetry
+
+    /// A slot that still shows its ad came back within its return distance and the ad was old
+    /// enough (`refreshOnReturnMinSeconds`). With a return distance above 0 it may start off screen,
+    /// like a first load.
+    case returnRefresh
 }

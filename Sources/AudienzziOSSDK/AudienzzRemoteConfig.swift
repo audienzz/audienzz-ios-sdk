@@ -27,7 +27,14 @@ public class AudienzzRemoteConfig: NSObject {
     private(set) var publisherConfig: RemotePublisherConfiguration? {
         didSet { AUAnalyticsBatchSettings.shared.applyBackendConfig(publisherConfig?.analyticsBatchSize) }
     }
-    private(set) var adUnitConfigs: [RemoteAdConfiguration]?
+    /// Posts ``Notification.Name.auAdUnitConfigsDidChange`` on the main thread, so a view that was
+    /// set up before the first config arrived (an anchor attached at launch) can load then.
+    private(set) var adUnitConfigs: [RemoteAdConfiguration]? {
+        didSet {
+            let post = { NotificationCenter.default.post(name: .auAdUnitConfigsDidChange, object: self) }
+            if Thread.isMainThread { post() } else { DispatchQueue.main.async(execute: post) }
+        }
+    }
 
     private override init() {
         // Load cached configs synchronously so remoteConfig(for:) returns values
@@ -95,6 +102,32 @@ public class AudienzzRemoteConfig: NSObject {
         adUnitConfigs?.first(where: { $0.id == adConfigId })
     }
 
+    /// Adds ad configs that were fetched outside the SDK, for bridges that fetch the publisher's
+    /// configs themselves (the Flutter plugin does, in Dart) and then use a view that reads them
+    /// here, such as `AUAnchoredBannerView`. `json` is the backend's ad config JSON: one object or
+    /// an array. A config replaces the one with the same id; nothing is cached, and the SDK's own
+    /// fetch (`fetchPublisherConfig`) replaces them all. Call on the main thread.
+    ///
+    /// - Returns: How many configs were added (0 when `json` holds none).
+    @discardableResult
+    @objc(registerAdConfigsWithJSON:)
+    public func registerAdConfigs(json: Data) -> Int {
+        let decoder = JSONDecoder()
+        let configs: [RemoteAdConfiguration]
+        if let list = try? decoder.decode([RemoteAdConfiguration].self, from: json) {
+            configs = list
+        } else if let one = try? decoder.decode(RemoteAdConfiguration.self, from: json) {
+            configs = [one]
+        } else {
+            AULogEvent.logDebug("Audienzz Remote Config: registerAdConfigs got no ad configs")
+            return 0
+        }
+        guard !configs.isEmpty else { return 0 }
+        let ids = Set(configs.map(\.id))
+        adUnitConfigs = (adUnitConfigs ?? []).filter { !ids.contains($0.id) } + configs
+        return configs.count
+    }
+
     /// Seeds the config store without a network fetch, so ad-unit behaviour can be tested against
     /// a real configuration. `nil` models the window before any config has arrived.
     @nonobjc internal func setAdUnitConfigsForTesting(_ configs: [RemoteAdConfiguration]?) {
@@ -118,4 +151,9 @@ public class AudienzzRemoteConfig: NSObject {
         let remote = remoteConfig(for: adConfigId)?.config.stickyTopOffset
         return remote.map { CGFloat($0) } ?? 0
     }
+}
+
+extension Notification.Name {
+    /// The ad-unit configs were replaced (fetch, cache fallback). Posted on the main thread.
+    static let auAdUnitConfigsDidChange = Notification.Name("AUAdUnitConfigsDidChange")
 }

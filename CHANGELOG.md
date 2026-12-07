@@ -2,6 +2,68 @@
 
 ## Unreleased
 
+- **Inline adaptive banners request their adaptive size.** With `adaptiveBannerConfig.enabled`,
+  the SDK built the inline adaptive size but sent GAM only the config's fixed sizes: Google takes
+  the request sizes from `validAdSizes` alone and does not add the banner's own size. The adaptive
+  size is now sent first (e.g. `sz=402x600|300x250|320x50|320x480` instead of
+  `300x250|320x50|320x480`); the fixed sizes stay so Prebid and direct line items on them still
+  match. `includeReservationSizes: false` sends the adaptive size alone, as on Android.
+- **Own campaigns can win in GAM (`au_mediationExcl=1`).** Publisher self-bookings and other own campaigns
+  (Xandr priority >= 17 or roadblock) win Xandr at a price of zero, so they reached GAM as
+  `hb_pb=0.00` and lost to AdX. A zero-price Xandr win whose creative is on the
+  mediation-excluded list (the list htag uses, refreshed every 30 minutes) now adds `au_mediationExcl=1` to
+  the GAM request, for a sponsorship line item to serve. The creative id is read from the bid's Prebid cache entry, only for these wins and for at most 1 s. Needs the `au_mediationExcl` key and the line
+  item in GAM; until then the key has no effect. See `docs/ad-request-targeting.md`.
+- **Clear distance** (`config.clearDistanceDp`, remote-config banners). A slot that gets farther
+  than this from the visible area, and is still that far 0.5 s later (a page's first layout pass
+  or a navigation transition can put a slot far away for a moment), loses its ad: the banner and its GAM view are destroyed, which
+  ends OMID measurement on a creative nobody can see, and a fresh, unloaded banner takes its place at
+  the same size, so the page does not move. Nothing is requested until the slot is back within the
+  prefetch distance; that auction continues the slot (`is_refresh=true`, `slot_reload=1`, the same
+  `au_slot`, `hb_refresh_count` counting on). Publishers that unmounted ad views off screen to stop
+  OMID can keep them mounted instead, without a new slot and a first-load request on every return.
+  Needs lazy loading and must be greater than the prefetch and the return distance, else it is
+  ignored (`AUDZ slot config-invalid`). A hidden or detached slot is never cleared.
+- **Refresh on return** (`config.refreshOnReturnMinSeconds`, `config.refreshOnReturnDistanceDp`).
+  A slot that still shows its ad refreshes when it comes back within the return distance, if the ad
+  is at least that many seconds old. The return distance defaults to the prefetch distance; with
+  `0` the slot has to be back on screen (refresh-eligible) for 1 s without interruption, so a slot
+  scrolled past is not refreshed. Above `0` the refresh starts where the slot came back, off screen.
+  The ad stays until its replacement arrives and the periodic interval restarts. A return means
+  back after having been within the return distance and then beyond it: each creative's first
+  approach is not one. Slots without a fill keep their own retry and refresh behaviour. Works for
+  eager placements (`lazyLoad: false`) too.
+- Both are off in `AUGalleryAds` and cost nothing when not configured. New fields are read leniently: a non-negative number,
+  anything else is off. Diagnostics: `AUDZ slot clear|returnRefresh|returnSkip` (reasons
+  `not-loaded|no-creative|page-inactive|hold|inflight|young|blocked|not-eligible`, as on Android).
+- **Breaking default: `prefetchDistanceDp: null` now means no prefetch** (the slot loads when it
+  enters the viewport); it used to mean a hidden 200 pt. The backend migrates existing `null`
+  placements to an explicit 200 before this version is used.
+- **Anchor ads: `AUAnchoredBannerView`.** A remote-config banner docked to the bottom (or top)
+  safe-area edge. `attach(to:)` adds it to a view controller and grows the host's
+  `additionalSafeAreaInsets` by the banner height, so content laid out against the safe area is not
+  covered; `detach()` gives it back. It follows the system inset (home indicator, tab bar,
+  rotation), keeps the ad inside the horizontal safe area, reloads for a new width, and waits for
+  the remote config if attached before it arrives. Optional tab outside the ad: `controlStyle`
+  `.collapse` (refresh paused while collapsed) or `.close` (hidden for this ad config for the rest
+  of the app session). If the first request of an attach comes back empty, the bar and inset go
+  away until a refresh fills it. Colors via `appearance` (light/dark). Banners are page-scoped, so
+  attach it per screen after that screen's `pageImpression`.
+- **`adaptiveBannerConfig.type = ANCHORED` is honoured.** It was treated like `INLINE`; it now
+  requests Google's large anchored adaptive size. The anchored size is also sent to GAM: the request
+  carried only the fixed `gamConfig.adSizes` (`validAdSizes`), so the adaptive size never reached
+  the ad server, with or without Prebid. Anchored now sends `[anchored size] + gamConfig.adSizes`,
+  or the anchored size alone with `includeReservationSizes: false`. (Same request-size rule as inline adaptive, above.)
+- **Collapsible banners:** `AURemoteConfigBannerView.collapsiblePlacement` (`"bottom"` / `"top"`)
+  adds Google's `collapsible` extras, with one `collapsible_request_id` per load so refreshes stay
+  collapsed. Google demand only; with it on, the anchor's own collapse tab is not shown.
+- `RemoteAdConfiguration.anchorConfig` (`position`, `control`, `collapsible`,
+  `colors.{background,hairline,tab,icon}.{light,dark}`) is decoded leniently and applied by
+  `AUAnchoredBannerView`; values the app sets win. The backend does not send it yet.
+- `AudienzzRemoteConfig.shared.registerAdConfigs(json:)` adds ad configs fetched outside the SDK
+  (one object or an array of the backend JSON; same id replaces, not cached). For bridges that fetch
+  the configs themselves, such as the Flutter plugin, so `AUAnchoredBannerView` can read them.
+- Objective-C names of the anchor enums: `AUAnchoredBannerPosition`, `AUAnchoredBannerControlStyle`.
 - **Per-slot key-values.** `addSlotTargeting(key:value:)`, `addSlotTargeting(key:values:)`,
   `setSlotTargeting` (replace all), `updateSlotTargeting`, `removeSlotTargeting`, `clearSlotTargeting` and `getSlotTargeting` on every
   original ad view, `AURemoteConfigBannerView` and `AURemoteConfigInterstitial` (the

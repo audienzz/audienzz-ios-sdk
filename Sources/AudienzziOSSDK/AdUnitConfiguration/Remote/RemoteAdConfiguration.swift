@@ -37,6 +37,18 @@ public struct RemoteAdConfiguration: Codable {
         /// Whether the banner is sized to the Prebid creative when the GAM creative that served it
         /// has another size. `nil` falls back to on. See `AUBannerView.resizeToPrebidCreative`.
         public let resizeToPrebidCreative: Bool?
+        /// Clear distance in points, from the backend's `clearDistanceDp`. A slot that gets farther
+        /// than this from the visible area loses its ad (the GAM view is destroyed, which ends OMID)
+        /// but keeps its size, and auctions again in the same slot when it comes back within the
+        /// prefetch distance. A non-negative number, else `nil` (off). Read leniently.
+        public let clearDistancePt: Int?
+        /// A slot that still shows its ad refreshes when it comes back, if the ad is at least this
+        /// many seconds old. A non-negative number, else `nil` (off). Read leniently.
+        public let refreshOnReturnMinSeconds: Double?
+        /// The distance in points, from the backend's `refreshOnReturnDistanceDp`, that counts as
+        /// "back" for ``refreshOnReturnMinSeconds``: `0` means on screen. A non-negative number, else
+        /// `nil`, and then the effective prefetch distance applies. Read leniently.
+        public let refreshOnReturnDistancePt: Int?
 
         /// Explicit so the one backend key is used for decoding AND for the local cache, which
         /// re-encodes this struct. iOS alone read `prefetchDistancePt`, so a margin the backend
@@ -46,6 +58,9 @@ public struct RemoteAdConfiguration: Codable {
             case preloadDistancePages, refreshOnBack
             case resizeToPrebidCreative
             case prefetchDistancePt = "prefetchDistanceDp"
+            case clearDistancePt = "clearDistanceDp"
+            case refreshOnReturnMinSeconds
+            case refreshOnReturnDistancePt = "refreshOnReturnDistanceDp"
         }
 
         public init(from decoder: Decoder) throws {
@@ -66,6 +81,21 @@ public struct RemoteAdConfiguration: Codable {
             }
             refreshOnBack = ((try? container.decodeIfPresent(Bool.self, forKey: .refreshOnBack)) ?? nil) ?? false
             resizeToPrebidCreative = try container.decodeIfPresent(Bool.self, forKey: .resizeToPrebidCreative)
+            clearDistancePt = Self.lenientNonNegative(container, .clearDistancePt).map { Int($0) }
+            refreshOnReturnMinSeconds = Self.lenientNonNegative(container, .refreshOnReturnMinSeconds)
+            refreshOnReturnDistancePt = Self.lenientNonNegative(container, .refreshOnReturnDistancePt)
+                .map { Int($0) }
+        }
+
+        /// A finite, non-negative JSON number; anything else (absent, null, negative, a string, a
+        /// boolean) is `nil`, so a malformed value cannot drop the whole ad config. Distances are
+        /// truncated to whole points by the callers.
+        private static func lenientNonNegative(
+            _ container: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys
+        ) -> Double? {
+            guard let value = (try? container.decodeIfPresent(Double.self, forKey: key)) ?? nil,
+                  value.isFinite, value >= 0, value <= Double(Int32.max) else { return nil }
+            return value
         }
     }
 
@@ -154,10 +184,33 @@ public struct RemoteAdConfiguration: Codable {
         }
     }
     
+    /// Anchor ad settings (prototype; the backend field does not exist yet). Every value is
+    /// optional; publisher-set values on `AUAnchoredBannerView` win.
+    public struct AnchorConfig: Codable {
+        public struct ColorPair: Codable {
+            public let light: String?
+            public let dark: String?
+        }
+        public struct Colors: Codable {
+            public let background: ColorPair?
+            public let hairline: ColorPair?
+            public let tab: ColorPair?
+            public let icon: ColorPair?
+        }
+        /// `BOTTOM` / `TOP`
+        public let position: String?
+        /// `NONE` / `COLLAPSE` / `CLOSE`
+        public let control: String?
+        public let collapsible: Bool?
+        public let colors: Colors?
+    }
+
     public let id: String
     public let config: Config
     public let gamConfig: GamConfig
     public let prebidConfig: PrebidConfig
+    /// Read leniently: a malformed block must not drop the whole ad config.
+    public let anchorConfig: AnchorConfig?
     /// Key-values for this placement, e.g. `{"position": "wideboard_3"}` or
     /// `{"position": ["a", "b"]}`, sent with every auction of an ad built from this config (GAM
     /// and Prebid; see ``AUSlotTargeting``). Entries that are not a string or a list of strings are
@@ -165,7 +218,7 @@ public struct RemoteAdConfiguration: Codable {
     public let targeting: [String: [String]]?
 
     private enum CodingKeys: String, CodingKey {
-        case id, config, gamConfig, prebidConfig, targeting
+        case id, config, gamConfig, prebidConfig, targeting, anchorConfig
     }
 
     public init(from decoder: Decoder) throws {
@@ -186,6 +239,7 @@ public struct RemoteAdConfiguration: Codable {
         self.config = try container.decode(Config.self, forKey: .config)
         self.gamConfig = try container.decode(GamConfig.self, forKey: .gamConfig)
         self.prebidConfig = try container.decode(PrebidConfig.self, forKey: .prebidConfig)
+        self.anchorConfig = (try? container.decodeIfPresent(AnchorConfig.self, forKey: .anchorConfig)) ?? nil
         let targeting = (try? container.decodeIfPresent([String: LossyStrings].self, forKey: .targeting))?
             .compactMapValues { $0.values.isEmpty ? nil : $0.values }
         self.targeting = targeting?.isEmpty == false ? targeting : nil

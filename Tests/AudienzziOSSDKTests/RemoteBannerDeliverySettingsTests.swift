@@ -76,7 +76,8 @@ final class RemoteBannerDeliverySettingsTests: AudienzzLifecycleTestCase {
         let view = AURemoteConfigBannerView(adConfigId: "unconfigured")
         XCTAssertTrue(view.resolvedLazyLoad(for: config("unconfigured")),
                       "remote-config banners wait for the viewport unless something asks otherwise")
-        XCTAssertEqual(view.resolvedPrefetchMarginPoints(for: config("unconfigured")), 200)
+        XCTAssertEqual(view.resolvedPrefetchMarginPoints(for: config("unconfigured")), 0,
+                       "no prefetch distance means no prefetch: the slot loads when it is on screen")
     }
 
     func testTheAdConfigOverridesTheSdkDefaults() {
@@ -200,5 +201,136 @@ final class RemoteBannerDeliverySettingsTests: AudienzzLifecycleTestCase {
                                               from: JSONEncoder().encode(decoded))
         XCTAssertEqual(cached.config.prefetchDistancePt, 50)
         XCTAssertEqual(cached.config.lazyLoad, true)
+    }
+
+    // MARK: - Clear distance and refresh on return
+
+    func testTheNewFieldsDecodeLeniently() throws {
+        let decoded = try Self.decodeConfig(#"""
+        {"adType": "banner", "clearDistanceDp": 2000, "refreshOnReturnMinSeconds": 10,
+         "refreshOnReturnDistanceDp": 0}
+        """#)
+        XCTAssertEqual(decoded.config.clearDistancePt, 2000)
+        XCTAssertEqual(decoded.config.refreshOnReturnMinSeconds, 10)
+        XCTAssertEqual(decoded.config.refreshOnReturnDistancePt, 0)
+
+        for raw in ["null", "-1", "\"2000\"", "true", "{}", "[]"] {
+            let config = try Self.decodeConfig("""
+            {"adType": "banner", "clearDistanceDp": \(raw), "refreshOnReturnMinSeconds": \(raw),
+             "refreshOnReturnDistanceDp": \(raw)}
+            """)
+            XCTAssertNil(config.config.clearDistancePt, raw)
+            XCTAssertNil(config.config.refreshOnReturnMinSeconds, raw)
+            XCTAssertNil(config.config.refreshOnReturnDistancePt, raw)
+            XCTAssertEqual(config.config.adType, "banner", "a malformed value costs nothing else: \(raw)")
+        }
+        let fractional = try Self.decodeConfig(
+            #"{"adType": "banner", "clearDistanceDp": 1500.7, "refreshOnReturnMinSeconds": 2.5}"#)
+        XCTAssertEqual(fractional.config.clearDistancePt, 1500)
+        XCTAssertEqual(fractional.config.refreshOnReturnMinSeconds, 2.5)
+        XCTAssertNil(try Self.decodeConfig(#"{"adType": "banner"}"#).config.clearDistancePt)
+    }
+
+    func testTheNewFieldsSurviveTheLocalCache() throws {
+        let decoded = try Self.decodeConfig(#"""
+        {"adType": "banner", "clearDistanceDp": 2000, "refreshOnReturnMinSeconds": 10,
+         "refreshOnReturnDistanceDp": 0}
+        """#)
+        let cached = try JSONDecoder().decode(RemoteAdConfiguration.self, from: JSONEncoder().encode(decoded))
+        XCTAssertEqual(cached.config.clearDistancePt, 2000)
+        XCTAssertEqual(cached.config.refreshOnReturnMinSeconds, 10)
+        XCTAssertEqual(cached.config.refreshOnReturnDistancePt, 0)
+    }
+
+    private func settings(_ config: String, gallery: Bool = false)
+        throws -> AURemoteConfigBannerView.SlotDistanceSettings? {
+        let view = AURemoteConfigBannerView(adConfigId: "x")
+        view.galleryMode = gallery
+        return view.resolvedSlotDistanceSettings(for: try Self.decodeConfig(config))
+    }
+
+    func testNothingConfiguredMeansNothingWatched() throws {
+        XCTAssertNil(try settings(#"{"adType": "banner", "prefetchDistanceDp": 700}"#))
+    }
+
+    func testTheReturnDistanceDefaultsToTheEffectivePrefetchDistance() throws {
+        let withPrefetch = try XCTUnwrap(try settings(
+            #"{"adType": "banner", "prefetchDistanceDp": 700, "refreshOnReturnMinSeconds": 10}"#))
+        XCTAssertEqual(withPrefetch.returnDistance, 700)
+        XCTAssertNil(withPrefetch.clear)
+        XCTAssertEqual(withPrefetch.refreshOnReturnMinSeconds, 10)
+
+        let withoutPrefetch = try XCTUnwrap(try settings(
+            #"{"adType": "banner", "refreshOnReturnMinSeconds": 10}"#))
+        XCTAssertEqual(withoutPrefetch.prefetch, 0)
+        XCTAssertEqual(withoutPrefetch.returnDistance, 0)
+
+        let explicit = try XCTUnwrap(try settings(#"""
+        {"adType": "banner", "prefetchDistanceDp": 700, "refreshOnReturnMinSeconds": 10,
+         "refreshOnReturnDistanceDp": 0}
+        """#))
+        XCTAssertEqual(explicit.returnDistance, 0)
+    }
+
+    func testAClearDistanceMustLieBeyondPrefetchAndReturn() throws {
+        var lines: [String] = []
+        let oldEnabled = AUDiagnostics.isEnabled, oldSink = AUDiagnostics.sink
+        AUDiagnostics.isEnabled = true
+        AUDiagnostics.sink = { lines.append($0) }
+        defer { AUDiagnostics.isEnabled = oldEnabled; AUDiagnostics.sink = oldSink }
+
+        let valid = try settings(#"{"adType": "banner", "prefetchDistanceDp": 700, "clearDistanceDp": 2000}"#)
+        XCTAssertEqual(valid?.clear, 2000)
+        XCTAssertNil(valid?.refreshOnReturnMinSeconds)
+
+        XCTAssertNil(try settings(#"{"adType": "banner", "prefetchDistanceDp": 700, "clearDistanceDp": 700}"#),
+                     "not beyond the prefetch distance: the slot would load and clear at once")
+        XCTAssertNil(try settings(#"""
+        {"adType": "banner", "prefetchDistanceDp": 200, "clearDistanceDp": 1000,
+         "refreshOnReturnDistanceDp": 1500}
+        """#), "not beyond the return distance")
+        let refreshOnly = try XCTUnwrap(try settings(#"""
+        {"adType": "banner", "prefetchDistanceDp": 700, "clearDistanceDp": 500, "refreshOnReturnMinSeconds": 10}
+        """#))
+        XCTAssertNil(refreshOnly.clear, "an invalid clear distance leaves refresh on return working")
+        XCTAssertEqual(refreshOnly.refreshOnReturnMinSeconds, 10)
+
+        let view = AURemoteConfigBannerView(adConfigId: "x")
+        _ = view.resolvedSlotDistanceSettings(
+            for: try Self.decodeConfig(#"{"adType": "banner", "prefetchDistanceDp": 700, "clearDistanceDp": 700}"#),
+            log: true)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("AUDZ slot config-invalid slot=x clearDistanceDp=700") }.count, 1,
+                       "\(lines)")
+    }
+
+    func testOffForGalleriesAndNoClearForEagerPlacements() throws {
+        let both = #"{"adType": "banner", "clearDistanceDp": 2000, "refreshOnReturnMinSeconds": 10}"#
+        XCTAssertNotNil(try settings(both), "control")
+        XCTAssertNil(try settings(both, gallery: true), "a gallery has its own page logic")
+
+        let eager = try XCTUnwrap(try settings(
+            #"{"adType": "banner", "lazyLoad": false, "clearDistanceDp": 2000, "refreshOnReturnMinSeconds": 10}"#))
+        XCTAssertNil(eager.clear, "an eager placement would have nothing to bring a cleared ad back")
+        XCTAssertEqual(eager.refreshOnReturnMinSeconds, 10, "refresh on return works without lazy loading")
+        XCTAssertNil(try settings(#"{"adType": "banner", "lazyLoad": false, "clearDistanceDp": 2000}"#))
+    }
+
+    func testAChangedClearDistanceReplacesTheBanner() throws {
+        let view = AURemoteConfigBannerView(adConfigId: "unconfigured")
+        let size = CGSize(width: 320, height: 50)
+        view.load(in: container, size: size, rootViewController: host)
+        let first = banner()
+
+        let refreshed = try JSONDecoder().decode([RemoteAdConfiguration].self, from: Data("""
+        [{"id": "unconfigured",
+          "config": { "adType": "banner", "refreshTimeSeconds": 30, "clearDistanceDp": 2000 },
+          "gamConfig": { "adUnitPath": "/1234/unit", "adSizes": ["320x50"] },
+          "prebidConfig": { "placementId": "placement", "adSizes": ["320x50"] }}]
+        """.utf8))
+        AudienzzRemoteConfig.shared.setAdUnitConfigsForTesting(refreshed)
+        view.load(in: container, size: size, rootViewController: host)
+
+        XCTAssertFalse(banner() === first)
+        XCTAssertNotNil(banner()?.distanceObserver)
     }
 }
