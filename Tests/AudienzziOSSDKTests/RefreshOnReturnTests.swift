@@ -276,4 +276,38 @@ final class RefreshOnReturnTests: AudienzzLifecycleTestCase {
         feed.settle(0.4)
         XCTAssertEqual(feed.googleRequests.count, 1)
     }
+
+    // MARK: - Public hooks (Flutter plugin)
+
+    private static let hostDriven = #"""
+    {"adType": "banner", "prefetchDistanceDp": 700}
+    """#
+
+    func testTheHostCanRefreshAnOldAdOffScreen() throws {
+        let banner = try loadedSlot(Self.hostDriven)
+        age(banner, by: 11)
+        feed.scroll(slotTopAt: -400)  // off screen: the host decided the slot is back anyway
+
+        XCTAssertTrue(banner.refreshOnReturn(minSeconds: 10))
+        XCTAssertEqual(feed.googleRequests.count, 2)
+        XCTAssertEqual(feed.auctions.last?.isRefresh, true)
+    }
+
+    func testTheHostRefreshKeepsAYoungAd() throws {
+        let banner = try loadedSlot(Self.hostDriven)
+        age(banner, by: 3)
+
+        XCTAssertFalse(banner.refreshOnReturn(minSeconds: 10))
+        XCTAssertEqual(feed.googleRequests.count, 1)
+        XCTAssertNotNil(line("AUDZ slot returnSkip slot=slot reason=young ageMs=3"), "\(lines)")
+    }
+
+    func testMarkContinuesSlotMakesTheFirstAuctionAReload() {
+        let banner = AUBannerView(configId: "c", adSize: CGSize(width: 320, height: 50),
+                                  adFormats: [.banner], isLazyLoad: false)
+        banner.markContinuesSlot()
+        XCTAssertTrue(banner.continuesSlot)
+        XCTAssertFalse(banner.isInitialAutorefresh)
+        XCTAssertEqual(banner.slotReloadCount, 1)
+    }
 }

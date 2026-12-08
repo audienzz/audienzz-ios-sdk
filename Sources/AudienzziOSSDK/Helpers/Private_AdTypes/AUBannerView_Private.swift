@@ -166,6 +166,35 @@ extension AUBannerView {
         return fetchRequest(request, reason: .returnRefresh)
     }
 
+    // MARK: - Public slot hooks (Flutter / external callers)
+
+    /// This banner replaces one the host cleared in the same slot (`clearDistanceDp`): its first
+    /// auction is reported as a reload (`is_refresh=true`, `slot_reload=1`). Give it the previous
+    /// banner's ``requestContext`` too, so `au_slot` and `hb_refresh_count` continue. Call before
+    /// `createAd`.
+    ///
+    /// For view layers that clear slots themselves (the Flutter plugin); `AURemoteConfigBannerView`
+    /// does this on its own. Mirrors Android's `AudienzzAdViewHandler.markContinuesSlot()`.
+    public func markContinuesSlot() {
+        continuesSlot = true
+    }
+
+    /// The host saw the slot come back within its return distance: start a refresh now if the slot
+    /// shows a creative at least `minSeconds` old. The host has decided the slot is back, so the
+    /// refresh may start off screen, as with a return distance above 0; a host that wants the slot
+    /// on screen first (return distance 0) waits for that itself. Nothing starts for a slot without
+    /// a creative, on an inactive page, during a hold or while a request is in flight. Returns
+    /// whether an auction started.
+    ///
+    /// For view layers that measure distance themselves (the Flutter plugin). Mirrors Android's
+    /// `AudienzzAdViewHandler.refreshOnReturn(minAgeMillis)`.
+    @discardableResult
+    public func refreshOnReturn(minSeconds: TimeInterval) -> Bool {
+        returnRefreshMinSeconds = minSeconds
+        returnRefreshOffscreen = true
+        return refreshOnReturn()
+    }
+
     // MARK: - Public smart-refresh API (Flutter / external callers)
 
     /// Viewport resume, for view layers that do their own visibility detection (Flutter, React
