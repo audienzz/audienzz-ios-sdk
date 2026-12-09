@@ -75,7 +75,8 @@
   every auction to GAM (over global targeting, under the SDK's keys) and to Prebid through the Prebid
   ad unit's own global ORTB config, as `app.content.keywords` combined with the global key-values so
   the slot does not drop them. Remote-config ads also read a top-level `targeting` object from the
-  ad config (string or list of strings per key); the app's keys win. See
+  ad config (string or list of strings per key). The two add up: a key set by both sends the values
+  of both (each once); `removeSlotTargeting` / `clearSlotTargeting` remove only the app's values. See
   `docs/ad-request-targeting.md`.
 - **Removing global targeting now reaches Prebid.** Removing the last `addGlobalTargeting` key, or
   `clearGlobalTargeting`, left the previous `app.content.keywords` in every later bid request.
