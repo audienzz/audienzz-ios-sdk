@@ -33,6 +33,7 @@ extension AUBannerView {
         guard isLazyLoad, !isLazyLoaded, let request = gamRequest as? AdManagerRequest else {
             return
         }
+        if deferToHostZone() { return }
         #if DEBUG
         AULogEvent.logDebug("[AUBannerView] entered prefetch zone (\(Int(prefetchMarginPoints))pt margin), starting fetchDemand")
         #endif
@@ -48,6 +49,7 @@ extension AUBannerView {
         guard isLazyLoad, !isLazyLoaded, let request = gamRequest as? AdManagerRequest else {
             return
         }
+        if deferToHostZone() { return }
         #if DEBUG
         AULogEvent.logDebug("[AUBannerView] became visible (prefetch zone not reached), starting fetchDemand")
         #endif
@@ -230,12 +232,115 @@ extension AUBannerView {
     func rearmInitialLoad() {
         guard lastRefreshTime == nil, !refreshController.hasRequestInFlight,
               let request = gamRequest as? AdManagerRequest else { return }
-        if isLazyLoad {
+        if isLazyLoad && scrollAwareActive {
+            isLazyLoaded = false
+            if hostMotionReported {
+                // The host owns "is this slot near the viewport"; native geometry cannot see its
+                // scroll.
+                if hostInZone {
+                    isLazyLoaded = fetchRequest(request, reason: .firstLoad)
+                } else {
+                    pendingLoadReason = .firstLoad
+                }
+            } else {
+                // Re-arm the prefetch trigger itself, not just the ≥20%-visible fallback: a load held
+                // during a fling or dropped before GAM has already spent the one-shot trigger.
+                rearmPrefetchZone()
+            }
+        } else if isLazyLoad {
             isLazyLoaded = false
             loadIfAlreadyVisible()
         } else {
             fetchRequest(request, reason: .firstLoad)
         }
+    }
+
+    // MARK: - Scroll-aware loading
+
+    /// Scroll-aware loading for hosts whose scroll native geometry cannot see — the Flutter and
+    /// React Native bridges, where the platform view is moved by the framework.
+    ///
+    /// `hold`: the reader is scrolling past the slot too fast for it to become viewable.
+    /// `inZone`: the slot is within its prefetch distance of the viewport.
+    ///
+    /// The first call hands both decisions to the host for good and stops the native tracker. No-op
+    /// unless ``scrollAwareLoading`` is on and the banner is lazy. Mirrors Android's
+    /// `AudienzzAdViewHandler.setHostMotionState`.
+    @objc(setHostMotionStateWithHold:inZone:)
+    public func setHostMotionState(hold: Bool, inZone: Bool) {
+        guard scrollAwareActive, !refreshController.isDestroyed else { return }
+        if !hostMotionReported {
+            hostMotionReported = true
+            scrollMotionTracker?.cancel()
+            scrollMotionTracker = nil
+        }
+        let enteredZone = inZone && !hostInZone
+        hostInZone = inZone
+        if hold != isMotionHeld {
+            onMotionHoldChanged(hold: hold, speed: nil, holdSpeed: nil)
+        } else if enteredZone && !hold {
+            // Coming into range is what a deferred first load or replacement is waiting for.
+            resumeEligibleWork()
+        }
+    }
+
+    @nonobjc private var isMotionHeld: Bool { refreshController.blockReasons.contains(.fastScroll) }
+
+    @nonobjc func onMotionHoldChanged(hold: Bool, speed: CGFloat?, holdSpeed: CGFloat?) {
+        guard !refreshController.isDestroyed else { return }
+        if hold {
+            AUDiagnostics.log("load", "hold", [
+                ("config", configId),
+                ("v", speed.map { Int($0) }),
+                ("vHold", holdSpeed.map { Int($0) }),
+            ])
+            refreshController.block(.fastScroll)
+        } else {
+            let why: String
+            if let speed { why = speed == 0 ? "idle" : "slow" } else { why = "host" }
+            AUDiagnostics.log("load", "release", [("config", configId), ("reason", why)])
+            refreshController.unblock(.fastScroll, schedule: false)
+            // Re-evaluate: a deferred first load re-arms its trigger (which fires at once if the
+            // slot is in range), a deferred replacement runs if it is now eligible.
+            resumeEligibleWork()
+        }
+    }
+
+    /// A host that can see the scroll says the slot is out of range: record the first load as owed
+    /// instead of starting it from a native trigger. Returns true when the load was deferred.
+    @nonobjc private func deferToHostZone() -> Bool {
+        guard scrollAwareActive, hostMotionReported, !hostInZone else { return false }
+        pendingLoadReason = .firstLoad
+        return true
+    }
+
+    /// True when the slot is out of reach for a request: outside its prefetch zone and not about to
+    /// come to rest on screen. Only meaningful while ``scrollAwareActive``.
+    @nonobjc func isOutOfReach() -> Bool {
+        if hostMotionReported { return !hostInZone }
+        guard window != nil, superview != nil else { return true }
+        if isWithinPrefetchZoneNow() { return false }
+        return !(scrollMotionTracker?.isOnScreenAtRest ?? false)
+    }
+
+    /// Prebid answered, but the slot has left its prefetch zone. Skip GAM: a response served into a
+    /// slot nobody will see is counted as served and never as rendered. The request is owed again,
+    /// so the slot loads afresh when it comes back.
+    @nonobjc private func dropBeforeGoogle(_ reason: AURefreshRequestReason) {
+        AULogEvent.logDebug("[AUBannerView] \(configId) — slot left the prefetch zone, dropping \(reason.rawValue) before GAM")
+        AUDiagnostics.log("load", "drop", [
+            ("config", configId),
+            ("stage", "preGam"),
+            ("reason", reason.rawValue),
+            ("auction", currentAuctionId),
+        ])
+        // Clears the in-flight request without counting it as a load; nothing was delivered.
+        refreshController.invalidatePending()
+        // A superseded first delivery stays a first delivery (see retireCurrentAuction).
+        if lastRefreshTime == nil { isInitialAutorefresh = true }
+        // Owed again. A blanked slot stays blank: its replacement is still coming.
+        pendingLoadReason = reason
+        if reason == .firstLoad { rearmInitialLoad() }
     }
 
     // MARK: - Page transitions
@@ -510,6 +615,12 @@ extension AUBannerView {
                 "[AUBannerView] \(configId) — Prebid not configured yet, deferring \(reason.rawValue)")
             return false
         }
+        // Scroll-aware loading: never start an auction for a slot outside its prefetch zone. The
+        // `.fastScroll` hold itself is a block reason below, deliberately not exempt for a first load.
+        if scrollAwareActive, isOutOfReach() {
+            AULogEvent.logDebug("[AUBannerView] \(configId) — out of the prefetch zone, deferring \(reason.rawValue)")
+            return false
+        }
         // Prefetch may precede attachment and periodic-refresh visibility. Other gates still apply.
         return !refreshController.blockReasons.contains {
             // A first load may prefetch before the ad is visible or attached. The host-reported
@@ -687,7 +798,8 @@ extension AUBannerView {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.adUnit != nil,
                       generationAtRequest == self.auctionGeneration, self.screenActive else { return }
-                self.startGoogleLoad(gamRequest, auction: generationAtRequest, refresh: refreshGeneration)
+                self.startGoogleLoad(gamRequest, auction: generationAtRequest, refresh: refreshGeneration,
+                                     reason: reason)
             }
             return true
         }
@@ -765,7 +877,7 @@ extension AUBannerView {
                 guard let self, self.adUnit != nil,
                       generationAtRequest == self.auctionGeneration, self.screenActive else { return }
                 self.startGoogleLoad(gamRequest, auction: generationAtRequest, refresh: refreshGeneration,
-                                     ownCampaign: ownCampaign)
+                                     reason: reason, ownCampaign: ownCampaign)
             }
         }
         return true
@@ -773,8 +885,14 @@ extension AUBannerView {
 
     /// Hands the request to GAM. Shared by the Prebid completion and the GAM-only path, so both
     /// arm the same load watchdog and tie Google's callbacks to the same auction and page.
-    private func startGoogleLoad(_ gamRequest: AdManagerRequest, auction: Int, refresh: Int,
-                                 ownCampaign: Bool = false) {
+    @nonobjc private func startGoogleLoad(_ gamRequest: AdManagerRequest, auction: Int, refresh: Int,
+                                          reason: AURefreshRequestReason, ownCampaign: Bool = false) {
+        // The last moment a request can still be abandoned: once GAM is asked, its response is
+        // counted whatever happens to the slot.
+        if scrollAwareActive, isOutOfReach() {
+            dropBeforeGoogle(reason)
+            return
+        }
         AUOwnCampaigns.apply(ownCampaign, to: gamRequest)
         let load = GoogleLoad(auction: auction, refresh: refresh)
         googleLoad = load

@@ -135,6 +135,31 @@ public class AUBannerView: AUAdView {
     /// size. `onAdSizeChanged` reports the size shown. On by default; `AURemoteConfigBannerView`
     /// takes it from the ad config's `resizeToPrebidCreative`. Read at the start of every load.
     public var resizeToPrebidCreative: Bool = true
+    /// Scroll-aware loading. When on (and the banner is lazy):
+    /// - no auction starts while the reader scrolls past the slot too fast for it to become
+    ///   viewable — first loads, page replacements and refreshes alike — and the slot is
+    ///   re-evaluated once scrolling slows down or stops;
+    /// - no auction starts for a slot outside its prefetch zone;
+    /// - a request whose slot has left the prefetch zone by the time Prebid answers is dropped
+    ///   before GAM is asked, and the slot loads afresh if it comes back.
+    ///
+    /// A creative GAM has already delivered is never discarded because its slot scrolled away: its
+    /// response is counted either way, and only an impression can still come of it.
+    ///
+    /// Off by default. Remote-config banners take it from the ad config. Set before `createAd`.
+    public var scrollAwareLoading: Bool = false
+
+    /// How long the slot must be able to stay on screen to be worth a request, in milliseconds.
+    /// Scrolling faster than `(viewport height + slot height) / scrollMinDwellMillis` holds it.
+    /// Default 1000 (the Active View rule: 50% visible for one second). Set before `createAd`.
+    public var scrollMinDwellMillis: Int = AUScrollMotionPolicy.defaultMinDwellMillis
+
+    /// Set once a bridge reports motion itself (``setHostMotionState(hold:inZone:)``); from then on
+    /// the host's verdict replaces native geometry, which cannot see a Flutter scroll.
+    internal var hostMotionReported = false
+    internal var hostInZone = true
+
+    internal var scrollAwareActive: Bool { scrollAwareLoading && isLazyLoad }
 
     /// Asks Prebid for demand. A seam so a test can see whether an auction reached Prebid at all.
     @nonobjc internal var demand: (AdUnit, AdManagerRequest, @escaping (ResultCode) -> Void) -> Void = {
@@ -422,6 +447,8 @@ public class AUBannerView: AUAdView {
         stopPlacementVisibility()
         super.removeFromSuperview()
         AUScreenAdCoordinator.shared.deregister(self)
+        scrollMotionTracker?.cancel()
+        scrollMotionTracker = nil
         googleLoadTimeout?.cancel()
         googleLoadTimeout = nil
         googleLoad = nil
@@ -541,6 +568,14 @@ public class AUBannerView: AUAdView {
         if window == nil { refreshController.block(.detached) }
         Audienzz.shared.observeForegroundRecovery()
         if Audienzz.shared.isAppBackgrounded { refreshController.block(.appBackground) }
+
+        // Before the first lazy check below, so a slot whose trigger fires mid-fling is already held.
+        if scrollAwareActive, !hostMotionReported, scrollMotionTracker == nil {
+            scrollMotionTracker = AUScrollMotionTracker(minDwellMillis: scrollMinDwellMillis) {
+                [weak self] hold, speed, holdSpeed in
+                self?.onMotionHoldChanged(hold: hold, speed: speed, holdSpeed: holdSpeed)
+            }
+        }
 
         // Join the current page. The epoch stamp is what lets the coordinator tell this screen's
         // banners from a previous screen's on the next page impression.
