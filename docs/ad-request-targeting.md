@@ -105,7 +105,7 @@ Every auction's GAM request is assembled from four layers, later ones winning a 
    `AdManagerAdRequest.Builder` (Android) passed to the ad.
 2. **Global targeting** — `addGlobalTargeting` (iOS `AUTargeting`, Android
    `AudienzzTargetingParams`, and the React Native / Flutter `Targeting` APIs, which forward to them).
-3. **The ad's own key-values** — `addSlotTargeting` on the ad, over the ad config's `targeting`
+3. **The ad's own key-values** — `addSlotTargeting` on the ad, together with the ad config's `targeting`
    (see "Per-slot key-values" below).
 4. **The SDK's keys** — `au_sdk`, `isIFAavailable` (iOS), `au_mediationExcl`, `au_page_seq`, `au_slot`, `hb_refresh_count` and any reserved
    bridge keys. `removeGlobalTargeting` / `clearGlobalTargeting` cannot remove them, and a publisher
@@ -142,9 +142,14 @@ of strings:
   "targeting": { "position": "wideboard_3", "zone": ["home", "top"] } }
 ```
 
-Anything else in the object is ignored, and a malformed `targeting` never fails the ad config. A key
-the app sets wins over the same key from the ad config; `clearSlotTargeting` removes only the app's
-keys. *This field is a proposal for the ws-sdk-config backend; until the backend sends it, slot
+Anything else in the object is ignored, and a malformed `targeting` never fails the ad config.
+
+The ad config's key-values and the app's **add up**; neither overrides the other. A key both set is
+sent with the values of both, each once: `"position": "wideboard_3"` in the ad config plus
+`addSlotTargeting(key: "position", value: "top")` sends `position=top,wideboard_3`.
+`addSlotTargeting(key:values:)`, `updateSlotTargeting`, `setSlotTargeting`, `removeSlotTargeting` and
+`clearSlotTargeting` change only the app's values; the ad config's stay. `getSlotTargeting` returns
+what the next auction sends, both together. *This field is a proposal for the ws-sdk-config backend; until the backend sends it, slot
 key-values come from the app only.*
 
 **Where they go, every auction:**
