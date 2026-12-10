@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Anchor: hidden until the first ad, and inline mode.** `AUAnchoredBannerView` no longer shows
+  its bar, tab or safe-area inset before the first ad arrives: the slot is reserved but
+  transparent (touches pass through), and the bar and tab fade in on fill; with no fill nothing
+  appears. The ad itself is never hidden, so the viewport gate and impressions are unchanged. New
+  `attachInline(to:rootViewController:)` puts the anchor in a container the app places (e.g. above
+  its own tab bar) instead of docking it to the screen edge: it takes space in the layout (0 until
+  the first ad, then ad plus tab), never touches the safe area, loads at once whatever `lazyLoad`
+  says, and reports its height through `onInlineHeightChanged`; `isInline` tells the mode.
 - **Inline adaptive banners request their adaptive size.** With `adaptiveBannerConfig.enabled`,
   the SDK built the inline adaptive size but sent GAM only the config's fixed sizes: Google takes
   the request sizes from `validAdSizes` alone and does not add the banner's own size. The adaptive
