@@ -95,6 +95,11 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
     /// `config.refreshOnBack`.
     internal var galleryMode = false
 
+    /// Set by `AUAnchoredBannerView` before `load` in inline mode: load at once whatever the ad
+    /// config's `lazyLoad` says (the slot is 0 high until its first ad, so the viewport gate would
+    /// never let it load).
+    internal var loadsEagerly = false
+
     /// Held strongly: this class owns the banner's lifetime.
     ///
     /// It used to be `weak`, which meant the only thing keeping a banner alive was the container's
@@ -601,7 +606,7 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
 
     /// Resolved lazy loading: the ad config, then ``defaultLazyLoad``.
     internal func resolvedLazyLoad(for remoteConfig: RemoteAdConfiguration) -> Bool {
-        !galleryMode && (remoteConfig.config.lazyLoad ?? Self.defaultLazyLoad)
+        !galleryMode && !loadsEagerly && (remoteConfig.config.lazyLoad ?? Self.defaultLazyLoad)
     }
 
     /// Resolved prefetch margin in points: the ad config's `prefetchDistanceDp`, else none (`0`,
