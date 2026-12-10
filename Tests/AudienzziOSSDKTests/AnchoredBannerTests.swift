@@ -39,6 +39,7 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
     override func tearDown() {
         MainActor.assumeIsolated {
             AUAnchoredBannerView.resetClosedForSession()
+            AUAnchoredBannerView.resetCollapsibleCapForSession()
             anchor?.detach(); owner?.destroy()
             window?.isHidden = true
             anchor = nil; owner = nil; window = nil; host = nil
@@ -509,5 +510,113 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(try XCTUnwrap(requested).adSize.size.width, 302, accuracy: 0.5)
         let tab = try XCTUnwrap(a.subviews.compactMap { $0 as? UIButton }.first)
         XCTAssertEqual(tab.frame.maxX, 390 - 44 - 12, accuracy: 0.5)
+    }
+
+    // MARK: - Collapsible frequency cap
+
+    private var visibleTab: Bool { anchor?.subviews.contains { $0 is UIButton && !$0.isHidden } ?? false }
+
+    private func collapsibleAnchor(max: Int = 0, interval: Int = 0, fillIsCollapsible: Bool = true) throws -> AUAnchoredBannerView {
+        try attachedAnchor {
+            $0.collapsible = true
+            $0.collapsibleMaxPerSession = max
+            $0.collapsibleMinIntervalSeconds = interval
+            $0.isCollapsibleFill = { _ in fillIsCollapsible }
+        }
+    }
+
+    private func fill(_ a: AUAnchoredBannerView) {
+        a.eventsForTesting.bannerViewDidReceiveAd(AdManagerBannerView(adSize: AdSizeBanner))
+    }
+
+    private func reattach(_ a: AUAnchoredBannerView) {
+        a.detach()
+        a.attach(to: host)
+        host.view.layoutIfNeeded()
+    }
+
+    func testNoCapKeepsAskingForCollapsible() throws {
+        let a = try collapsibleAnchor()
+        for _ in 0..<3 { fill(a); reattach(a) }
+        XCTAssertTrue(a.requestsCollapsible)
+        XCTAssertEqual(a.banner.collapsiblePlacement, "bottom")
+    }
+
+    func testMaxPerSessionTurnsLaterLoadsIntoNormalAnchor() throws {
+        let a = try collapsibleAnchor(max: 1)
+        XCTAssertTrue(a.requestsCollapsible)
+        XCTAssertEqual(a.banner.collapsiblePlacement, "bottom")
+        XCTAssertFalse(visibleTab, "Google's chevron, not ours")
+        fill(a)
+        reattach(a)
+        XCTAssertFalse(a.requestsCollapsible)
+        XCTAssertNil(a.banner.collapsiblePlacement)
+        XCTAssertTrue(visibleTab, "capped load is a normal anchor with our collapse tab")
+        XCTAssertEqual(host.additionalSafeAreaInsets.bottom, reserved + tabH, accuracy: 0.5)
+    }
+
+    func testRefreshFillsOfOneLoadCountOnce() throws {
+        let a = try collapsibleAnchor(max: 2)
+        fill(a); fill(a); fill(a)
+        reattach(a)
+        XCTAssertTrue(a.requestsCollapsible, "one load = one expansion")
+        fill(a)
+        reattach(a)
+        XCTAssertFalse(a.requestsCollapsible)
+    }
+
+    func testNonCollapsibleFillDoesNotCount() throws {
+        let a = try collapsibleAnchor(max: 1, fillIsCollapsible: false)
+        fill(a)
+        reattach(a)
+        XCTAssertTrue(a.requestsCollapsible)
+    }
+
+    func testMinIntervalBetweenExpansions() throws {
+        var now = Date(timeIntervalSince1970: 1_000)
+        CollapsibleCap.now = { now }
+        let a = try collapsibleAnchor(interval: 60)
+        fill(a)
+        now += 59
+        reattach(a)
+        XCTAssertFalse(a.requestsCollapsible)
+        fill(a)   // a normal anchor's fill must not restart the interval
+        now += 2
+        reattach(a)
+        XCTAssertTrue(a.requestsCollapsible)
+    }
+
+    func testCapIsPerAdConfigAndResettable() throws {
+        _ = try collapsibleAnchor(max: 1)
+        CollapsibleCap.record("anchor")
+        XCTAssertFalse(CollapsibleCap.allows("anchor", maxPerSession: 1, minIntervalSeconds: 0))
+        XCTAssertTrue(CollapsibleCap.allows("other", maxPerSession: 1, minIntervalSeconds: 0))
+        AUAnchoredBannerView.resetCollapsibleCapForSession()
+        XCTAssertTrue(CollapsibleCap.allows("anchor", maxPerSession: 1, minIntervalSeconds: 0))
+    }
+
+    func testRemoteCapIsAppliedAndAppValueWins() throws {
+        try install(type: "ANCHORED", anchorConfig: """
+        {"collapsible":true,"collapsibleMaxPerSession":2,"collapsibleMinIntervalSeconds":300}
+        """)
+        let a = AUAnchoredBannerView(adConfigId: "anchor")
+        a.banner.loadGoogle = { _, _ in }
+        a.collapsibleMinIntervalSeconds = 0
+        anchor = a
+        a.attach(to: host)
+        XCTAssertTrue(a.requestsCollapsible)
+        XCTAssertEqual(a.collapsibleMaxPerSession, 2)
+        XCTAssertEqual(a.collapsibleMinIntervalSeconds, 0, "app value wins")
+    }
+
+    func testCapDecisionIsReEvaluatedOnWidthReload() throws {
+        let a = try collapsibleAnchor(max: 1)
+        fill(a)
+        host.additionalSafeAreaInsets.left += 40
+        host.view.layoutIfNeeded()
+        let exp = expectation(description: "reload"); DispatchQueue.main.async { exp.fulfill() }
+        wait(for: [exp], timeout: 1)
+        XCTAssertFalse(a.requestsCollapsible, "a new request id after rotation would expand again")
+        XCTAssertNil(a.banner.collapsiblePlacement)
     }
 }

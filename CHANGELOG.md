@@ -43,6 +43,14 @@
 - **Breaking default: `prefetchDistanceDp: null` now means no prefetch** (the slot loads when it
   enters the viewport); it used to mean a hidden 200 pt. The backend migrates existing `null`
   placements to an explicit 200 before this version is used.
+- **Anchor ads: frequency cap for the collapsible overlay.** Google opens a collapsible anchor
+  expanded over the content once per load, so every new screen expanded it again.
+  `AUAnchoredBannerView.collapsibleMaxPerSession` (expanded ads per ad config and app session) and
+  `collapsibleMinIntervalSeconds` (time between two of them) cap that; a capped load asks for a
+  normal anchored banner and shows the collapse tab, if set. Backend: `anchorConfig.collapsibleMaxPerSession`
+  / `collapsibleMinIntervalSeconds`; app values win; `0` / missing = no cap. Only a collapsible
+  ad that filled counts (`BannerView.isCollapsible`). Counted in memory only, nothing stored on
+  the device. New: `requestsCollapsible`, `resetCollapsibleCapForSession()`.
 - **Anchor ads: `AUAnchoredBannerView`.** A remote-config banner docked to the bottom (or top)
   safe-area edge. `attach(to:)` adds it to a view controller and grows the host's
   `additionalSafeAreaInsets` by the banner height, so content laid out against the safe area is not

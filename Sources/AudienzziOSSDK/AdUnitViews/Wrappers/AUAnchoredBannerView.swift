@@ -14,6 +14,8 @@ import GoogleMobileAds
 /// A small tab with a chevron sits OUTSIDE the ad area (above a bottom anchor) and collapses /
 /// expands the banner for every demand source. Google's own collapse chevron only exists for
 /// collapsible Google creatives, so with `collapsible` on, a `.collapse` tab is not shown.
+/// `collapsibleMaxPerSession` / `collapsibleMinIntervalSeconds` cap how often the expanded
+/// overlay may open; a capped load is a normal anchor (with our `.collapse` tab, if set).
 /// Collapsed: banner hidden, refresh paused, inset = tab only.
 ///
 /// Until the first ad arrives the slot is reserved; if that first request fails (no fill), the
@@ -68,6 +70,23 @@ import GoogleMobileAds
     /// the anchored size). Only Google demand can expand; others serve as a normal anchor.
     @objc public var collapsible = false { didSet { collapsibleSetByApp = true } }
     private var collapsibleSetByApp = false
+    /// Frequency cap for the expanded state of `collapsible`: at most this many expanded Google
+    /// collapsible ads per ad config and app session. Once reached, the anchor asks for a normal
+    /// (non-collapsible) anchored banner. `0` = no cap. `nil` on the backend = no cap.
+    @objc public var collapsibleMaxPerSession = 0 { didSet { maxPerSessionSetByApp = true } }
+    private var maxPerSessionSetByApp = false
+    /// Minimum time between two expanded collapsible ads of this ad config, in seconds. Until it
+    /// has passed, the anchor asks for a normal anchored banner. `0` = no minimum.
+    @objc public var collapsibleMinIntervalSeconds = 0 { didSet { minIntervalSetByApp = true } }
+    private var minIntervalSetByApp = false
+    /// `true` while the current load asks Google for a collapsible banner (`collapsible` on and the
+    /// frequency cap allows it).
+    @objc public private(set) var requestsCollapsible = false
+    /// The current load asked for a collapsible banner and no collapsible ad has filled it yet;
+    /// the first one that does counts against the cap.
+    private var collapsibleExpansionPending = false
+    /// How a filled banner says it is collapsible (seam for tests).
+    internal var isCollapsibleFill: (BannerView) -> Bool = { $0.isCollapsible }
     /// User control on the anchor. Set before `attach(to:)`.
     /// - none: no control, the banner stays.
     /// - collapse: chevron tab, collapses/expands (refresh pauses while collapsed). Not shown
@@ -91,6 +110,8 @@ import GoogleMobileAds
     private static var closedAdConfigIds = Set<String>()
     @objc public static func resetClosedForSession() { closedAdConfigIds.removeAll() }
     @objc public var isClosedForSession: Bool { Self.closedAdConfigIds.contains(adConfigId) }
+    /// Forgets the expanded collapsible ads counted in this app session (all ad configs).
+    @objc public static func resetCollapsibleCapForSession() { CollapsibleCap.reset() }
     /// Called after the user collapsed (`true`) or expanded (`false`) the anchor.
     @objc public var onCollapseChanged: ((Bool) -> Void)?
     /// Google banner callbacks, forwarded after the anchor has handled them.
@@ -286,7 +307,21 @@ import GoogleMobileAds
 
     /// The control actually shown (see `ControlStyle.collapse`).
     private var effectiveControl: ControlStyle {
-        controlStyle == .collapse && collapsible ? .none : controlStyle
+        controlStyle == .collapse && requestsCollapsible ? .none : controlStyle
+    }
+
+    /// Decides whether the next load asks for a collapsible banner. Runs before every load with a
+    /// new `collapsible_request_id` (attach, width change); refreshes keep the decision.
+    private func updateCollapsibleRequest() {
+        requestsCollapsible = collapsible && CollapsibleCap.allows(
+            adConfigId,
+            maxPerSession: collapsibleMaxPerSession,
+            minIntervalSeconds: collapsibleMinIntervalSeconds)
+        collapsibleExpansionPending = requestsCollapsible
+        banner.collapsiblePlacement = requestsCollapsible ? (position == .bottom ? "bottom" : "top") : nil
+        if collapsible && !requestsCollapsible {
+            AULogEvent.logDebug("[AUAnchoredBannerView] \(adConfigId): collapsible capped, normal anchor")
+        }
     }
 
     private func removeConfigObserver() {
@@ -339,6 +374,7 @@ import GoogleMobileAds
         tab.touchOutsets = bottom
             ? UIEdgeInsets(top: extra, left: 0, bottom: 0, right: 0)
             : UIEdgeInsets(top: 0, left: 0, bottom: extra, right: 0)
+        updateCollapsibleRequest()
         applyAppearance()
         updateTab()
         root.layoutIfNeeded()
@@ -347,7 +383,6 @@ import GoogleMobileAds
         adHeight = largeAnchoredAdaptiveBanner(width: adContainer.bounds.width).size.height
         relayout()
 
-        banner.collapsiblePlacement = collapsible ? (bottom ? "bottom" : "top") : nil
         publisherSizeHandler = banner.onAdSizeChanged
         let publisher = publisherSizeHandler
         banner.onAdSizeChanged = { [weak self] size in
@@ -365,6 +400,9 @@ import GoogleMobileAds
         superview?.layoutIfNeeded()
         hasFill = false
         setEmpty(false)
+        // The new load gets a new collapsible request id, i.e. it may expand again: ask the cap.
+        updateCollapsibleRequest()
+        updateTab()
         adHeight = largeAnchoredAdaptiveBanner(width: adContainer.bounds.width).size.height
         relayout()
         // Coalesces when the adaptive size did not change.
@@ -395,6 +433,14 @@ import GoogleMobileAds
         if !collapsibleSetByApp, let c = remote.collapsible {
             collapsible = c
             collapsibleSetByApp = false
+        }
+        if !maxPerSessionSetByApp, let m = remote.collapsibleMaxPerSession {
+            collapsibleMaxPerSession = max(0, m)
+            maxPerSessionSetByApp = false
+        }
+        if !minIntervalSetByApp, let m = remote.collapsibleMinIntervalSeconds {
+            collapsibleMinIntervalSeconds = max(0, m)
+            minIntervalSetByApp = false
         }
         if let colors = remote.colors {
             func dyn(_ pair: RemoteAdConfiguration.AnchorConfig.ColorPair?) -> UIColor? {
@@ -450,9 +496,14 @@ import GoogleMobileAds
         appliedInset = inset
     }
 
-    fileprivate func adReceived() {
+    fileprivate func adReceived(_ bannerView: BannerView) {
         hasFill = true
         setEmpty(false)
+        // Google expands a collapsible ad once per request id: count the first collapsible fill.
+        if collapsibleExpansionPending, isCollapsibleFill(bannerView) {
+            collapsibleExpansionPending = false
+            CollapsibleCap.record(adConfigId)
+        }
     }
 
     fileprivate func adFailed() {
@@ -467,7 +518,7 @@ import GoogleMobileAds
         init(owner: AUAnchoredBannerView) { self.owner = owner }
 
         func bannerViewDidReceiveAd(_ bannerView: BannerView) {
-            owner?.adReceived()
+            owner?.adReceived(bannerView)
             owner?.delegate?.bannerViewDidReceiveAd?(bannerView)
         }
 
@@ -507,6 +558,33 @@ import GoogleMobileAds
 
     // Exposed for tests.
     internal var eventsForTesting: Events { events }
+}
+
+/// Expanded Google collapsible anchors per ad config in this app session. Memory only: nothing
+/// is written to the device, the count starts over with the next app launch.
+enum CollapsibleCap {
+    private struct Entry { var count = 0; var last: Date? }
+    private static var entries: [String: Entry] = [:]
+    /// Clock (seam for tests).
+    static var now: () -> Date = Date.init
+
+    static func allows(_ adConfigId: String, maxPerSession: Int, minIntervalSeconds: Int) -> Bool {
+        guard let entry = entries[adConfigId] else { return true }
+        if maxPerSession > 0, entry.count >= maxPerSession { return false }
+        if minIntervalSeconds > 0, let last = entry.last,
+           now().timeIntervalSince(last) < TimeInterval(minIntervalSeconds) { return false }
+        return true
+    }
+
+    static func record(_ adConfigId: String) {
+        entries[adConfigId, default: Entry()].count += 1
+        entries[adConfigId]?.last = now()
+    }
+
+    static func reset() {
+        entries.removeAll()
+        now = Date.init
+    }
 }
 
 private extension UIEdgeInsets {

@@ -202,6 +202,10 @@ public struct RemoteAdConfiguration: Codable {
         /// `NONE` / `COLLAPSE` / `CLOSE`
         public let control: String?
         public let collapsible: Bool?
+        /// Expanded collapsible ads per ad config and app session; `nil`/`0` = no cap.
+        public let collapsibleMaxPerSession: Int?
+        /// Minimum seconds between two expanded collapsible ads; `nil`/`0` = no minimum.
+        public let collapsibleMinIntervalSeconds: Int?
         public let colors: Colors?
     }
 
