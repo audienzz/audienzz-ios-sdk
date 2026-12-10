@@ -31,6 +31,9 @@ import GoogleMobileAds
 /// // anchor.detach()                                     // when the screen goes away
 /// ```
 ///
+/// Optional show conditions (`showAfterScrollPoints`, `showAfterSeconds`) and `closeDuration`
+/// need no publisher code either.
+///
 /// The backend `anchorConfig` block does not exist yet; until it does, everything is set on the
 /// view. Accessibility labels are English only.
 @objc public final class AUAnchoredBannerView: UIView {
@@ -108,8 +111,47 @@ import GoogleMobileAds
     @objc public var onClose: (() -> Void)?
     /// Ad configs the user closed in this app session.
     private static var closedAdConfigIds = Set<String>()
-    @objc public static func resetClosedForSession() { closedAdConfigIds.removeAll() }
-    @objc public var isClosedForSession: Bool { Self.closedAdConfigIds.contains(adConfigId) }
+    private static let closedUntilKeyPrefix = "au_anchor_closed_until_"
+    /// Forgets every close (session and persisted durations).
+    @objc public static func resetClosedForSession() {
+        closedAdConfigIds.removeAll()
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(closedUntilKeyPrefix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
+    /// `true` while a close by the user still applies (see `closeDuration`).
+    @objc public var isClosedForSession: Bool {
+        if Self.closedAdConfigIds.contains(adConfigId) { return true }
+        if let until = UserDefaults.standard.object(forKey: Self.closedUntilKeyPrefix + adConfigId) as? Date {
+            return until > Date()
+        }
+        return false
+    }
+
+    /// How long a close (× tab) lasts:
+    /// - session: until the app restarts (default)
+    /// - page: until the anchor is attached again (next screen)
+    /// - timed: `closeDurationSeconds`, survives app restarts
+    @objc(AUAnchoredBannerCloseDuration) public enum CloseDuration: Int { case session, page, timed }
+    @objc public var closeDuration: CloseDuration = .session { didSet { closeDurationSetByApp = true } }
+    /// Seconds for `.timed`.
+    @objc public var closeDurationSeconds: TimeInterval = 0
+    private var closeDurationSetByApp = false
+
+    /// Show only after the user scrolled this many points (0 = no scroll condition). The scroll
+    /// view is found in the host's hierarchy; without one, the condition is skipped.
+    @objc public var showAfterScrollPoints: CGFloat = 0 { didSet { scrollTriggerSetByApp = true } }
+    private var scrollTriggerSetByApp = false
+    /// Show only after this many seconds (0 = no delay). With both set, the first one wins.
+    @objc public var showAfterSeconds: TimeInterval = 0 { didSet { delayTriggerSetByApp = true } }
+    private var delayTriggerSetByApp = false
+    /// Scroll view watched for `showAfterScrollPoints`; found automatically when `nil`.
+    @objc public weak var triggerScrollView: UIScrollView?
+    private var scrollObservation: NSKeyValueObservation?
+    private var triggerGeneration = 0
+    /// `true` while the anchor waits for its show condition.
+    @objc public private(set) var isWaitingForTrigger = false
     /// Forgets the expanded collapsible ads counted in this app session (all ad configs).
     @objc public static func resetCollapsibleCapForSession() { CollapsibleCap.reset() }
     /// Called after the user collapsed (`true`) or expanded (`false`) the anchor.
@@ -237,6 +279,7 @@ import GoogleMobileAds
     @MainActor
     @objc public func detach() {
         removeConfigObserver()
+        cancelTrigger()
         if started {
             banner.destroy()
             banner.onAdSizeChanged = publisherSizeHandler
@@ -295,7 +338,13 @@ import GoogleMobileAds
     @MainActor
     @objc public func close() {
         guard host != nil else { return }
-        Self.closedAdConfigIds.insert(adConfigId)
+        switch closeDuration {
+        case .session: Self.closedAdConfigIds.insert(adConfigId)
+        case .page: break
+        case .timed:
+            UserDefaults.standard.set(Date().addingTimeInterval(closeDurationSeconds),
+                                      forKey: Self.closedUntilKeyPrefix + adConfigId)
+        }
         UIView.animate(withDuration: 0.2, animations: { self.alpha = 0 }) { _ in
             self.detach()
             self.alpha = 1
@@ -329,13 +378,90 @@ import GoogleMobileAds
         configObserver = nil
     }
 
-    /// Lays the anchor out and loads; runs once the config is known.
+    /// Runs once the config is known: shows now, or waits for the show condition.
     @MainActor
     private func start() {
-        guard let host, let root = host.view else { return }
+        guard let host, host.view != nil else { return }
         removeConfigObserver()
-        started = true
         applyRemoteAnchorConfig()
+        if showAfterScrollPoints > 0 || showAfterSeconds > 0 {
+            armTrigger(host)
+        } else {
+            show()
+        }
+    }
+
+    /// Waits for the first show condition (scroll distance or delay), then shows.
+    @MainActor
+    private func armTrigger(_ host: UIViewController) {
+        cancelTrigger()
+        isWaitingForTrigger = true
+        let generation = triggerGeneration
+        let fire: () -> Void = { [weak self] in
+            guard let self, self.triggerGeneration == generation, self.host != nil, !self.started else { return }
+            self.cancelTrigger()
+            self.show()
+        }
+        let scrollView = showAfterScrollPoints > 0
+            ? (triggerScrollView ?? Self.findScrollView(in: host.view)) : nil
+        if let scrollView {
+            let start = scrollView.contentOffset.y
+            let distance = showAfterScrollPoints
+            scrollObservation = scrollView.observe(\.contentOffset, options: [.new]) { view, _ in
+                let offset = view.contentOffset.y
+                guard abs(offset - start) >= distance else { return }
+                DispatchQueue.main.async { fire() }
+            }
+        }
+        if showAfterSeconds > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + showAfterSeconds) { fire() }
+        } else if scrollView == nil {
+            AULogEvent.logDebug("[AUAnchoredBannerView] \(adConfigId): no scroll view, showing now")
+            fire()
+        }
+    }
+
+    private func cancelTrigger() {
+        triggerGeneration += 1
+        isWaitingForTrigger = false
+        scrollObservation?.invalidate()
+        scrollObservation = nil
+    }
+
+    /// The largest vertically scrollable view in `root` (breadth-first).
+    static func findScrollView(in root: UIView) -> UIScrollView? {
+        var queue = [root]
+        var best: UIScrollView?
+        while !queue.isEmpty {
+            let view = queue.removeFirst()
+            if let sv = view as? UIScrollView, !sv.isHidden, sv.alpha > 0,
+               sv.contentSize.height > sv.bounds.height || sv.alwaysBounceVertical {
+                let area = sv.bounds.width * sv.bounds.height
+                if area > (best.map { $0.bounds.width * $0.bounds.height } ?? -1) { best = sv }
+            }
+            queue.append(contentsOf: view.subviews.filter { !($0 is AUAnchoredBannerView) })
+        }
+        return best
+    }
+
+    /// `30m`, `24h`, `7d` (case-insensitive) → seconds; `nil` for anything else. Public for the
+    /// bridges, which read the same values.
+    public static func parseDuration(_ raw: String) -> TimeInterval? {
+        let value = raw.uppercased().trimmingCharacters(in: .whitespaces)
+        guard let unit = value.last, let n = Double(value.dropLast()), n > 0 else { return nil }
+        switch unit {
+        case "M": return n * 60
+        case "H": return n * 3600
+        case "D": return n * 86400
+        default: return nil
+        }
+    }
+
+    /// Lays the anchor out and loads.
+    @MainActor
+    private func show() {
+        guard let host, let root = host.view else { return }
+        started = true
         root.addSubview(self)
 
         let bottom = position == .bottom
@@ -441,6 +567,23 @@ import GoogleMobileAds
         if !minIntervalSetByApp, let m = remote.collapsibleMinIntervalSeconds {
             collapsibleMinIntervalSeconds = max(0, m)
             minIntervalSetByApp = false
+        }
+        if !closeDurationSetByApp, let raw = remote.closeDuration?.uppercased() {
+            if raw == "SESSION" { closeDuration = .session }
+            else if raw == "PAGE" { closeDuration = .page }
+            else if let seconds = Self.parseDuration(raw) {
+                closeDuration = .timed
+                closeDurationSeconds = seconds
+            }
+            closeDurationSetByApp = false
+        }
+        if !scrollTriggerSetByApp, let points = remote.showAfterScrollPoints, points > 0 {
+            showAfterScrollPoints = CGFloat(points)
+            scrollTriggerSetByApp = false
+        }
+        if !delayTriggerSetByApp, let seconds = remote.showAfterSeconds, seconds > 0 {
+            showAfterSeconds = seconds
+            delayTriggerSetByApp = false
         }
         if let colors = remote.colors {
             func dyn(_ pair: RemoteAdConfiguration.AnchorConfig.ColorPair?) -> UIColor? {

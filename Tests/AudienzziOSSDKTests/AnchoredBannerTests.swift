@@ -619,4 +619,81 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         XCTAssertFalse(a.requestsCollapsible, "a new request id after rotation would expand again")
         XCTAssertNil(a.banner.collapsiblePlacement)
     }
+
+    // MARK: - closeDuration / show triggers
+
+    func testParseDuration() {
+        XCTAssertEqual(AUAnchoredBannerView.parseDuration("30m"), 1800)
+        XCTAssertEqual(AUAnchoredBannerView.parseDuration("24h"), 86400)
+        XCTAssertEqual(AUAnchoredBannerView.parseDuration("7d"), 604800)
+        XCTAssertNil(AUAnchoredBannerView.parseDuration("soon"))
+        XCTAssertNil(AUAnchoredBannerView.parseDuration("0h"))
+    }
+
+    func testPageCloseShowsAgainOnNextAttach() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"control":"CLOSE","closeDuration":"PAGE"}"#)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        let closed = expectation(description: "closed"); a.onClose = { closed.fulfill() }
+        a.close(); wait(for: [closed], timeout: 2)
+        XCTAssertFalse(a.isClosedForSession)
+        a.attach(to: host)
+        XCTAssertNotNil(a.superview)
+    }
+
+    func testTimedCloseIsPersisted() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"control":"CLOSE","closeDuration":"24h"}"#)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        let closed = expectation(description: "closed"); a.onClose = { closed.fulfill() }
+        a.close(); wait(for: [closed], timeout: 2)
+        let until = try XCTUnwrap(UserDefaults.standard.object(forKey: "au_anchor_closed_until_anchor") as? Date)
+        XCTAssertEqual(until.timeIntervalSinceNow, 86400, accuracy: 60)
+        // A fresh view (as after an app restart) stays hidden.
+        let b = AUAnchoredBannerView(adConfigId: "anchor")
+        XCTAssertTrue(b.isClosedForSession)
+        b.attach(to: host)
+        XCTAssertNil(b.superview)
+    }
+
+    func testScrollTriggerWaitsForScroll() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"showAfterScrollPoints":300}"#)
+        let scroll = UIScrollView(frame: host.view.bounds)
+        scroll.contentSize = CGSize(width: 390, height: 3000)
+        host.view.addSubview(scroll)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        XCTAssertNil(a.superview, "hidden until the user scrolls")
+        scroll.contentOffset = CGPoint(x: 0, y: 100)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertNil(a.superview)
+        scroll.contentOffset = CGPoint(x: 0, y: 320)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertNotNil(a.superview)
+    }
+
+    func testScrollTriggerWithoutScrollViewShowsImmediately() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"showAfterScrollPoints":300}"#)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        XCTAssertNotNil(a.superview)
+    }
+
+    func testDelayTrigger() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"showAfterSeconds":0.2}"#)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        XCTAssertNil(a.superview)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertNotNil(a.superview)
+    }
+
+    func testDetachCancelsPendingTrigger() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"showAfterSeconds":0.2}"#)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        a.detach()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertNil(a.superview)
+    }
 }

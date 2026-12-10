@@ -207,6 +207,16 @@ public struct RemoteAdConfiguration: Codable {
         /// Minimum seconds between two expanded collapsible ads; `nil`/`0` = no minimum.
         public let collapsibleMinIntervalSeconds: Int?
         public let colors: Colors?
+        /// How long a closed anchor stays hidden: `SESSION` (default, until app restart),
+        /// `PAGE` (until the anchor is attached again, e.g. next screen), or a duration
+        /// `<n>m` / `<n>h` / `<n>d` that survives app restarts.
+        public let closeDuration: String?
+        /// Show the anchor only after the user scrolled this many points (the SDK finds the
+        /// scroll view itself). Absent = no scroll condition.
+        public let showAfterScrollPoints: Double?
+        /// Show the anchor only after this many seconds on the screen. Absent = no delay.
+        /// With both conditions set, whichever happens first shows the anchor.
+        public let showAfterSeconds: Double?
     }
 
     public let id: String
