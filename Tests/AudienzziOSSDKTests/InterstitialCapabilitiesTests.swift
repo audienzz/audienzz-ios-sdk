@@ -13,16 +13,16 @@ final class InterstitialCapabilitiesTests: AudienzzLifecycleTestCase {
     // MARK: - Validation table (the same rows are asserted by Android's InterstitialCapabilitiesTest)
 
     private static let table: [(format: String?, apis: [Int]?, expectFormat: Caps.Format, expectApis: [Int])] = [
-        (nil, nil, .bannerAndVideo, [3, 5, 6, 7]),
+        (nil, nil, .banner, [3, 5, 6, 7]),
         ("banner", [7], .banner, [7]),
         ("video", [3, 7], .video, [3, 7]),
         ("bannerAndVideo", [5], .bannerAndVideo, [5]),
-        ("BANNER", nil, .bannerAndVideo, [3, 5, 6, 7]),
-        ("native", [3], .bannerAndVideo, [3]),
-        ("", [], .bannerAndVideo, [3, 5, 6, 7]),
-        (nil, [1, 2, 4], .bannerAndVideo, [3, 5, 6, 7]),
-        (nil, [7, 3, 7, 99], .bannerAndVideo, [7, 3]),
-        (nil, [-1, 0], .bannerAndVideo, [3, 5, 6, 7]),
+        ("BANNER", nil, .banner, [3, 5, 6, 7]),
+        ("native", [3], .banner, [3]),
+        ("", [], .banner, [3, 5, 6, 7]),
+        (nil, [1, 2, 4], .banner, [3, 5, 6, 7]),
+        (nil, [7, 3, 7, 99], .banner, [7, 3]),
+        (nil, [-1, 0], .banner, [3, 5, 6, 7]),
     ]
 
     func testTheSharedValidationTable() {
@@ -139,7 +139,15 @@ final class InterstitialCapabilitiesTests: AudienzzLifecycleTestCase {
         super.tearDown()
     }
 
-    func testWithNoConfigurationItAsksForBannerAndVideoWithEveryApi() {
+    func testWithNoConfigurationItAsksForBannerOnlyWithEveryApi() {
+        owner.prefetch { _ in }
+        let sent = try? XCTUnwrap(requests.first)
+        XCTAssertEqual(sent?.formats, [.banner], "the bid is rendered by a display creative, which cannot play video")
+        XCTAssertEqual(sent?.bannerApi, [3, 5, 6, 7])
+    }
+
+    func testABannerAndVideoBackendAsksForBothWithPlayableVideo() {
+        backend = Caps.resolve(format: "bannerAndVideo", apis: nil)
         owner.prefetch { _ in }
         let sent = try? XCTUnwrap(requests.first)
         XCTAssertEqual(sent?.formats, [.banner, .video])
@@ -236,6 +244,7 @@ final class InterstitialCapabilitiesTests: AudienzzLifecycleTestCase {
 
     func testPublisherApiSettingsAreIgnored() throws {
         let (unit, _) = handBuiltRequest { view in
+            view.setBackendCapabilities(format: "bannerAndVideo", apis: nil)
             view.bannerParameters.api = [AUApi(apiType: .VPAID_1)]
             let video = AUVideoParameters(mimes: ["video/mp4"])
             video.api = [AUApi(apiType: .VPAID_2)]
@@ -270,9 +279,15 @@ final class InterstitialCapabilitiesTests: AudienzzLifecycleTestCase {
         XCTAssertNotNil(imp["ext"])
     }
 
+    func testAHandBuiltInterstitialAsksForBannerOnly() {
+        let (unit, _) = handBuiltRequest { _ in }
+        XCTAssertEqual(unit?.adFormats, [.banner])
+        XCTAssertEqual(unit?.bannerParameters.api?.map(\.value), [3, 5, 6, 7])
+    }
+
     func testBridgeValuesAreValidatedLikeTheBackend() {
         let (unit, _) = handBuiltRequest { $0.setBackendCapabilities(format: "native", apis: [1, 2]) }
-        XCTAssertEqual(unit?.adFormats, [.banner, .video])
+        XCTAssertEqual(unit?.adFormats, [.banner])
         XCTAssertEqual(unit?.bannerParameters.api?.map(\.value), [3, 5, 6, 7])
     }
 

@@ -62,8 +62,8 @@ public class AURemoteConfigInterstitial: NSObject, FullScreenContentDelegate, AU
     /// Stable logical placement, shared with replacement native ads.
     public lazy var requestContext = AUAdRequestContext()
 
-    /// This ad's key-values: the ad config's `targeting` (re-read at every load), with any the
-    /// publisher adds on top.
+    /// This ad's key-values: the ad config's `targeting` (re-read at every load) plus any the
+    /// publisher adds (same key: both values are sent).
     public let slotTargeting = AUSlotTargeting()
     @nonobjc internal var remoteTargeting: (String) -> [String: [String]]? = { id in
         AudienzzRemoteConfig.shared.remoteConfig(for: id)?.targeting

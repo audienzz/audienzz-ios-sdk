@@ -417,7 +417,7 @@ final class InterstitialLifecycleTests: AudienzzLifecycleTestCase {
         owner.prefetch { _ in }
         XCTAssertEqual(requests, 1)
         XCTAssertEqual(logged.map(\.type), [.bidRequest, .bidResponse, .bidWon])
-        XCTAssertEqual(logged.first?.mediaTypes, "[\"banner\",\"video\"]")
+        XCTAssertEqual(logged.first?.mediaTypes, "[\"banner\"]")
         let auction = logged.first?.auctionId
         let ad = Ad()
         response(.success(ad))

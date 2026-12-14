@@ -3,10 +3,15 @@ import PrebidMobile
 
 /// Key-values for ONE ad slot, e.g. `position = wideboard_3`, sent next to the global targeting.
 ///
-/// Two layers, the publisher's winning a key both set:
+/// Two layers that add up: a key both set sends the values of both (each value once). Neither
+/// layer overrides the other:
 /// - remote: the ad config's `targeting` object (remote-config ads only), replaced whenever the
 ///   config is applied;
 /// - publisher: `addSlotTargeting` and friends on the ad.
+///
+/// A third layer holds the key-values the SDK computes for the slot (``sdkOwnedKeys``: `au_bp`,
+/// `au_sm`). Those names belong to the SDK alone: values under them from either layer above are
+/// never sent, so a report on them always means what the SDK measured.
 ///
 /// Every auction sends the effective key-values to both ad servers:
 /// - GAM: added to the request between the global targeting and the SDK's own keys (see
@@ -24,13 +29,22 @@ public final class AUSlotTargeting: NSObject {
 
     private var remote: [String: Set<String>] = [:]
     private var publisher: [String: Set<String>] = [:]
+    private var sdk: [String: Set<String>] = [:]
 
-    /// The key-values the next auction sends: the remote layer with the publisher's on top.
+    /// Keys only the SDK sets on a slot: `au_bp` (slot width, rounded down to 10) and `au_sm` (the
+    /// matched size-mapping rule). Dropped from the remote and publisher layers.
+    public static let sdkOwnedKeys: Set<String> = ["au_bp", "au_sm"]
+
+    /// The key-values the next auction sends: both layers together, a key both set with the values
+    /// of both (`position=wideboard_3` from the ad config and `position=top` from the publisher send
+    /// `position=top,wideboard_3`).
     public var effective: [String: Set<String>] {
-        remote.merging(publisher) { _, publisher in publisher }
+        remote.merging(publisher) { remote, publisher in remote.union(publisher) }
+            .filter { !Self.sdkOwnedKeys.contains($0.key) }
+            .merging(sdk) { _, sdk in sdk }
     }
 
-    public var isEmpty: Bool { remote.isEmpty && publisher.isEmpty }
+    public var isEmpty: Bool { effective.isEmpty }
 
     // MARK: - Publisher layer
 
@@ -38,7 +52,8 @@ public final class AUSlotTargeting: NSObject {
         add(key: key, values: [value])
     }
 
-    /// Sets a key's values, replacing any it had (as `AUTargeting.addGlobalTargeting` does).
+    /// Sets a key's values, replacing any the publisher had set for it (as
+    /// `AUTargeting.addGlobalTargeting` does). Values from the ad config stay and are sent as well.
     public func add(key: String, values: Set<String>) {
         guard let key = Self.cleanKey(key) else { return }
         let cleaned = Self.cleanValues(values)
@@ -46,14 +61,15 @@ public final class AUSlotTargeting: NSObject {
         publisher[key] = cleaned
     }
 
-    /// Replaces the values of a key. An empty set removes the key.
+    /// Replaces the publisher's values of a key. An empty set removes the publisher's values; the ad
+    /// config's stay.
     public func update(key: String, values: Set<String>) {
         guard let key = Self.cleanKey(key) else { return }
         let cleaned = Self.cleanValues(values)
         publisher[key] = cleaned.isEmpty ? nil : cleaned
     }
 
-    /// Removes a key the publisher set. A key from the ad config stays.
+    /// Removes the publisher's values of a key. The ad config's values of the same key stay.
     public func remove(key: String) {
         guard let key = Self.cleanKey(key) else { return }
         publisher.removeValue(forKey: key)
@@ -72,7 +88,7 @@ public final class AUSlotTargeting: NSObject {
         publisher = layer
     }
 
-    /// Removes every key the publisher set. Keys from the ad config stay.
+    /// Removes every value the publisher set. The ad config's key-values stay.
     public func clear() {
         publisher.removeAll()
     }
@@ -88,6 +104,22 @@ public final class AUSlotTargeting: NSObject {
             if !cleaned.isEmpty { layer[key] = cleaned }
         }
         remote = layer
+    }
+
+    /// Replaces the SDK layer (see ``sdkOwnedKeys``); keys outside that set are ignored.
+    @nonobjc internal func setSdk(_ values: [String: String]) {
+        sdk = values.reduce(into: [:]) { layer, entry in
+            guard Self.sdkOwnedKeys.contains(entry.key), !entry.value.isEmpty else { return }
+            layer[entry.key] = [entry.value]
+        }
+    }
+
+    /// For bridges that work out `au_bp` / `au_sm` themselves (the Flutter plugin, which resolves the
+    /// ad config in Dart). Replaces the SDK layer; keys outside ``sdkOwnedKeys`` are ignored. Apps
+    /// do not call this.
+    @objc(setSdkKeyValues:)
+    public func setSdkKeyValues(_ values: [String: String]) {
+        setSdk(values)
     }
 
     // MARK: - Per auction
@@ -128,7 +160,8 @@ public final class AUSlotTargeting: NSObject {
     /// The global keyword string with this slot's keys replaced by the slot's values:
     /// `department=accueil` + `position=wideboard_3` → `department=accueil,position=wideboard_3`.
     /// A global entry without `=` is kept as it is. Slot keys and values are sorted so the string
-    /// is the same for the same key-values.
+    /// is the same for the same key-values. A global entry under an SDK-owned key
+    /// (``sdkOwnedKeys``) is dropped.
     @nonobjc internal static func mergedKeywords(global: String?, slot: [String: Set<String>]) -> String {
         let kept = (global ?? "")
             .split(separator: ",")
@@ -137,7 +170,7 @@ public final class AUSlotTargeting: NSObject {
             .filter { entry in
                 guard let separator = entry.firstIndex(of: "=") else { return true }
                 let key = entry[..<separator].trimmingCharacters(in: .whitespaces)
-                return slot[key] == nil
+                return slot[key] == nil && !sdkOwnedKeys.contains(key)
             }
         let added = slot.keys.sorted().flatMap { key in
             slot[key, default: []].sorted().map { "\(key)=\($0)" }
@@ -175,22 +208,24 @@ public protocol AUSlotTargetingOwner: AnyObject {
 
 public extension AUSlotTargetingOwner {
     /// Adds a key-value for this ad only, e.g. `position = wideboard_3`. Takes effect from the
-    /// next auction. A slot key overrides a global key of the same name for this ad.
+    /// next auction. A slot key overrides a global key of the same name for this ad. Adds to the
+    /// ad config's values of the same key, never replaces them.
     func addSlotTargeting(key: String, value: String) {
         slotTargeting.add(key: key, value: value)
     }
 
-    /// Sets several values for a key on this ad only, replacing any it had.
+    /// Sets several values for a key on this ad only, replacing any set on this ad before. The ad
+    /// config's values of the same key are sent as well.
     func addSlotTargeting(key: String, values: Set<String>) {
         slotTargeting.add(key: key, values: values)
     }
 
-    /// Replaces the values of a key for this ad. An empty set removes the key.
+    /// Replaces the values of a key set on this ad. An empty set removes them; the ad config's stay.
     func updateSlotTargeting(key: String, values: Set<String>) {
         slotTargeting.update(key: key, values: values)
     }
 
-    /// Removes a key set on this ad. A key from the ad config stays.
+    /// Removes the values of a key set on this ad. The ad config's values of that key stay.
     func removeSlotTargeting(key: String) {
         slotTargeting.remove(key: key)
     }
@@ -206,7 +241,7 @@ public extension AUSlotTargetingOwner {
         slotTargeting.clear()
     }
 
-    /// The key-values this ad's next auction sends (ad config with the publisher's on top).
+    /// The key-values this ad's next auction sends: the ad config's and the publisher's together.
     func getSlotTargeting() -> [String: Set<String>] {
         slotTargeting.effective
     }

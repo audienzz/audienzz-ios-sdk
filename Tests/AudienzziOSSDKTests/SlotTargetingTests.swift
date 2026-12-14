@@ -53,6 +53,27 @@ final class SlotTargetingTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(merged, "department=accueil,position=wideboard_3")
     }
 
+    func testAGlobalSDKOwnedKeyIsDroppedFromTheKeywords() {
+        let merged = AUSlotTargeting.mergedKeywords(
+            global: "au_bp=9999,department=accueil", slot: ["position": ["top"]])
+        XCTAssertEqual(merged, "department=accueil,position=top")
+    }
+
+    func testSDKOwnedKeysComeOnlyFromTheSDKLayer() {
+        let slot = AUSlotTargeting()
+        slot.setRemote(["au_bp": ["1"], "position": ["top"]])
+        slot.add(key: "au_sm", value: "2")
+        XCTAssertNil(slot.effective["au_bp"], "the ad config cannot set au_bp")
+        XCTAssertNil(slot.effective["au_sm"], "nor the publisher au_sm")
+        XCTAssertEqual(slot.effective["position"], ["top"])
+        slot.setSdk(["au_bp": "390", "au_sm": "0", "other": "x"])
+        XCTAssertEqual(slot.effective["au_bp"], ["390"])
+        XCTAssertEqual(slot.effective["au_sm"], ["0"])
+        XCTAssertNil(slot.effective["other"], "the SDK layer holds only SDK-owned keys")
+        slot.setSdk([:])
+        XCTAssertNil(slot.effective["au_bp"])
+    }
+
     func testSeveralValuesBecomeOnePairEachInAStableOrder() {
         let merged = AUSlotTargeting.mergedKeywords(
             global: "keywordwithoutvalue", slot: ["b": ["2", "1"], "a": ["x"]])
@@ -90,14 +111,41 @@ final class SlotTargetingTests: AudienzzLifecycleTestCase {
 
     // MARK: - Layers and cleaning
 
-    func testThePublisherWinsOverTheAdConfig() {
+    func testThePublisherAndTheAdConfigAddUp() {
         let slot = AUSlotTargeting()
         slot.setRemote(["position": ["from-config"], "zone": ["home"]])
         slot.add(key: "position", value: "from-app")
-        XCTAssertEqual(slot.effective, ["position": ["from-app"], "zone": ["home"]])
+        XCTAssertEqual(slot.effective, ["position": ["from-app", "from-config"], "zone": ["home"]],
+                       "a key both set sends the values of both")
+        XCTAssertEqual(slot.gamTargeting["position"], "from-app,from-config")
         slot.clear()
         XCTAssertEqual(slot.effective, ["position": ["from-config"], "zone": ["home"]],
-                       "clearing removes only the publisher's keys")
+                       "clearing removes only the publisher's values")
+    }
+
+    func testAValueBothSetIsSentOnce() {
+        let slot = AUSlotTargeting()
+        slot.setRemote(["position": ["wideboard_3"]])
+        slot.add(key: "position", values: ["wideboard_3", "top"])
+        XCTAssertEqual(slot.effective["position"], ["top", "wideboard_3"])
+        XCTAssertEqual(AUSlotTargeting.mergedKeywords(global: nil, slot: slot.effective),
+                       "position=top,position=wideboard_3")
+    }
+
+    func testThePublishersRemoveAndUpdateLeaveTheAdConfigsValues() {
+        let slot = AUSlotTargeting()
+        slot.setRemote(["position": ["wideboard_3"]])
+        slot.add(key: "position", value: "top")
+        slot.update(key: "position", values: ["bottom"])
+        XCTAssertEqual(slot.effective["position"], ["bottom", "wideboard_3"], "update replaces only the app's values")
+        slot.update(key: "position", values: [])
+        XCTAssertEqual(slot.effective["position"], ["wideboard_3"])
+        slot.add(key: "position", value: "top")
+        slot.remove(key: "position")
+        XCTAssertEqual(slot.effective["position"], ["wideboard_3"], "remove takes only the app's values")
+        slot.replace(with: ["position": ["top"]])
+        slot.setRemote(nil)
+        XCTAssertEqual(slot.effective["position"], ["top"], "a new ad config leaves the app's values")
     }
 
     func testSetReplacesOnlyThePublishersKeys() {
@@ -218,8 +266,8 @@ final class SlotTargetingTests: AudienzzLifecycleTestCase {
         owner.prefetch { _ in }
         settle()
         XCTAssertEqual(sent?.customTargeting?["position"] as? String, "interstitial")
-        XCTAssertEqual(sent?.customTargeting?["zone"] as? String, "article", "the publisher wins")
-        XCTAssertEqual(keywords(prebidOrtb), "department=accueil,position=interstitial,zone=article")
+        XCTAssertEqual(sent?.customTargeting?["zone"] as? String, "article,home", "the two add up")
+        XCTAssertEqual(keywords(prebidOrtb), "department=accueil,position=interstitial,zone=article,zone=home")
     }
 
     // MARK: - The ad config

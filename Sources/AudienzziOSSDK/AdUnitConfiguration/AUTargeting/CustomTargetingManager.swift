@@ -114,6 +114,11 @@ class CustomTargetingManager {
         var targeting = request.customTargeting ?? [:]
         targetingMap.forEach { targeting[$0.key] = $0.value }
         slotTargeting.forEach { targeting[$0.key] = $0.value }
+        // SDK-owned slot keys (`au_bp`, `au_sm`): only the slot's own SDK value travels, never one
+        // from the publisher's request or global targeting.
+        AUSlotTargeting.sdkOwnedKeys.forEach { key in
+            if slotTargeting[key] == nil { targeting[key] = nil }
+        }
         targeting["au_sdk"] = sdkPlatformVersion
         // SDK-owned: a publisher value under this name never travels, known or not.
         let ifa = ifaAvailable().map { $0 ? "true" : "false" }

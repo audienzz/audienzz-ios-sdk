@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **Anchor: hidden until the first ad, and inline mode.** `AUAnchoredBannerView` no longer shows
+  its bar, tab or safe-area inset before the first ad arrives: the slot is reserved but
+  transparent (touches pass through), and the bar and tab fade in on fill; with no fill nothing
+  appears. The ad itself is never hidden, so the viewport gate and impressions are unchanged. New
+  `attachInline(to:rootViewController:)` puts the anchor in a container the app places (e.g. above
+  its own tab bar) instead of docking it to the screen edge: it takes space in the layout (0 until
+  the first ad, then ad plus tab), never touches the safe area, loads at once whatever `lazyLoad`
+  says, and reports its height through `onInlineHeightChanged`; `isInline` tells the mode.
+- **Interstitials request banner only by default.** An interstitial whose ad config has no
+  `prebidConfig.format` (or an unknown value), and every hand-built interstitial, used to ask for
+  banner + video. The bid is rendered by a GAM display creative (Prebid Universal Creative), which
+  cannot play a video bid, and with video in the impression Xandr bid no banner line item: the
+  ESH interstitials got no Xandr demand until their configs were set to `banner`. The default is
+  now `banner`; `video` and `bannerAndVideo` stay available per ad config. The analytics subtype
+  of a default interstitial changes from `multiformat` to `html`. See
+  `docs/interstitial-capabilities.md`.
+- **Ad sizes per slot: `config.sizeMapping` and `config.fitFilter`** (remote-config banners).
+  - `sizeMapping` gives size lists per slot width (and optionally window height), so a tablet or
+    landscape slot can request 728x90, 800x250 or 970x250 while a phone requests 320x50 and 300x250.
+  - `fitFilter` keeps only the sizes that fit the slot's width and a share of the window height.
+  - Both are checked again before every request, so a rotation or split view rebuilds the banner
+    for the new space.
+  - When no size is left, nothing is requested, and the delegate gets one failure with code
+    `AURemoteConfigBannerView.noFittingSizeErrorCode` (1001), so the host can collapse the slot.
+  - While nothing fits, the slot is watched: once it is resized and a size fits, the banner is built
+    and loads without another call from the app.
+  - New SDK-owned key-values `au_bp` (slot width, rounded down to 10) and `au_sm` (matched rule).
+    They need to be created in GAM.
+  - Off unless the ad config has the blocks. See `docs/ad-sizes-per-slot.md`.
 - **Inline adaptive banners request their adaptive size.** With `adaptiveBannerConfig.enabled`,
   the SDK built the inline adaptive size but sent GAM only the config's fixed sizes: Google takes
   the request sizes from `validAdSizes` alone and does not add the banner's own size. The adaptive
@@ -36,9 +65,32 @@
 - Both are off in `AUGalleryAds` and cost nothing when not configured. New fields are read leniently: a non-negative number,
   anything else is off. Diagnostics: `AUDZ slot clear|returnRefresh|returnSkip` (reasons
   `not-loaded|no-creative|page-inactive|hold|inflight|young|blocked|not-eligible`, as on Android).
+- **Public slot hooks for view layers that measure distance themselves** (the Flutter plugin):
+  `AUBannerView.markContinuesSlot()` (before `createAd`, on a banner that replaces a cleared one
+  with the same `requestContext`) and `refreshOnReturn(minSeconds:)` (refresh now if the creative is
+  old enough; may start off screen, the host decides when the slot is back). Mirrors Android.
 - **Breaking default: `prefetchDistanceDp: null` now means no prefetch** (the slot loads when it
   enters the viewport); it used to mean a hidden 200 pt. The backend migrates existing `null`
   placements to an explicit 200 before this version is used.
+- **Anchor close duration and show triggers.** `AUAnchoredBannerView` reads three new
+  `anchorConfig` fields (app values on the view win): `closeDuration` (`SESSION` default, `PAGE` =
+  shows again on the next attach, or `<n>m` / `<n>h` / `<n>d`, stored in `UserDefaults` under
+  `au_anchor_closed_until_<adConfigId>` and surviving app restarts), `showAfterScrollPoints`
+  (points scrolled in the largest vertical `UIScrollView` the SDK finds in the host, or
+  `triggerScrollView`) and `showAfterSeconds`. With a show condition the anchor neither lays out
+  nor loads until the first condition is met; a scroll condition without a scroll view (and no
+  delay) shows at once, and `detach()` cancels a pending trigger. New API: `closeDuration` /
+  `CloseDuration`, `closeDurationSeconds`, `showAfterScrollPoints`, `showAfterSeconds`,
+  `triggerScrollView`, `isWaitingForTrigger`, `parseDuration(_:)`; `resetClosedForSession()` also
+  clears timed closes.
+- **Anchor ads: frequency cap for the collapsible overlay.** Google opens a collapsible anchor
+  expanded over the content once per load, so every new screen expanded it again.
+  `AUAnchoredBannerView.collapsibleMaxPerSession` (expanded ads per ad config and app session) and
+  `collapsibleMinIntervalSeconds` (time between two of them) cap that; a capped load asks for a
+  normal anchored banner and shows the collapse tab, if set. Backend: `anchorConfig.collapsibleMaxPerSession`
+  / `collapsibleMinIntervalSeconds`; app values win; `0` / missing = no cap. Only a collapsible
+  ad that filled counts (`BannerView.isCollapsible`). Counted in memory only, nothing stored on
+  the device. New: `requestsCollapsible`, `resetCollapsibleCapForSession()`.
 - **Anchor ads: `AUAnchoredBannerView`.** A remote-config banner docked to the bottom (or top)
   safe-area edge. `attach(to:)` adds it to a view controller and grows the host's
   `additionalSafeAreaInsets` by the banner height, so content laid out against the safe area is not
@@ -71,7 +123,8 @@
   every auction to GAM (over global targeting, under the SDK's keys) and to Prebid through the Prebid
   ad unit's own global ORTB config, as `app.content.keywords` combined with the global key-values so
   the slot does not drop them. Remote-config ads also read a top-level `targeting` object from the
-  ad config (string or list of strings per key); the app's keys win. See
+  ad config (string or list of strings per key). The two add up: a key set by both sends the values
+  of both (each once); `removeSlotTargeting` / `clearSlotTargeting` remove only the app's values. See
   `docs/ad-request-targeting.md`.
 - **Removing global targeting now reaches Prebid.** Removing the last `addGlobalTargeting` key, or
   `clearGlobalTargeting`, left the previous `app.content.keywords` in every later bid request.
