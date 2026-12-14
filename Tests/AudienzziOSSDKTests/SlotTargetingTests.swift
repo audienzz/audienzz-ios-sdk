@@ -53,6 +53,27 @@ final class SlotTargetingTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(merged, "department=accueil,position=wideboard_3")
     }
 
+    func testAGlobalSDKOwnedKeyIsDroppedFromTheKeywords() {
+        let merged = AUSlotTargeting.mergedKeywords(
+            global: "au_bp=9999,department=accueil", slot: ["position": ["top"]])
+        XCTAssertEqual(merged, "department=accueil,position=top")
+    }
+
+    func testSDKOwnedKeysComeOnlyFromTheSDKLayer() {
+        let slot = AUSlotTargeting()
+        slot.setRemote(["au_bp": ["1"], "position": ["top"]])
+        slot.add(key: "au_sm", value: "2")
+        XCTAssertNil(slot.effective["au_bp"], "the ad config cannot set au_bp")
+        XCTAssertNil(slot.effective["au_sm"], "nor the publisher au_sm")
+        XCTAssertEqual(slot.effective["position"], ["top"])
+        slot.setSdk(["au_bp": "390", "au_sm": "0", "other": "x"])
+        XCTAssertEqual(slot.effective["au_bp"], ["390"])
+        XCTAssertEqual(slot.effective["au_sm"], ["0"])
+        XCTAssertNil(slot.effective["other"], "the SDK layer holds only SDK-owned keys")
+        slot.setSdk([:])
+        XCTAssertNil(slot.effective["au_bp"])
+    }
+
     func testSeveralValuesBecomeOnePairEachInAStableOrder() {
         let merged = AUSlotTargeting.mergedKeywords(
             global: "keywordwithoutvalue", slot: ["b": ["2", "1"], "a": ["x"]])

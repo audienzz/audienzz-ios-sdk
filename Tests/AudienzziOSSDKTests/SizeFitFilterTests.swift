@@ -117,7 +117,8 @@ final class SizeFitFilterTests: AudienzzLifecycleTestCase {
     }
 
     /// Loads the slot in a window of `width` x `height` with a full-width container.
-    private func loadSlot(fitFilter: String?, width: CGFloat, height: CGFloat) throws {
+    private func loadSlot(fitFilter: String?, width: CGFloat, height: CGFloat,
+                          delegate: GoogleMobileAds.BannerViewDelegate? = nil) throws {
         AudienzzRemoteConfig.shared.setAdUnitConfigsForTesting([try config(fitFilter: fitFilter)])
         host = UIViewController()
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
@@ -135,7 +136,14 @@ final class SizeFitFilterTests: AudienzzLifecycleTestCase {
         Audienzz.shared.pageImpression(host)
         owner = AURemoteConfigBannerView(adConfigId: "fit")
         owner.loadGoogle = { [unowned self] view, _ in google = view }
-        owner.load(in: container, rootViewController: host)
+        owner.load(in: container, rootViewController: host, delegate: delegate)
+    }
+
+    private final class FailureSpy: NSObject, GoogleMobileAds.BannerViewDelegate {
+        var errors: [NSError] = []
+        func bannerView(_ bannerView: GoogleMobileAds.BannerView, didFailToReceiveAdWithError error: Error) {
+            errors.append(error as NSError)
+        }
     }
 
     private var banner: AUBannerView? { container.subviews.compactMap { $0 as? AUBannerView }.first }
@@ -173,6 +181,73 @@ final class SizeFitFilterTests: AudienzzLifecycleTestCase {
         try loadSlot(fitFilter: #"{"maxHeightRatio":0.01}"#, width: 393, height: 852)
         XCTAssertNil(banner)
         XCTAssertNil(google)
+    }
+
+    /// The host learns that nothing is requested, so it can collapse the slot: once per no-fit
+    /// state, again after a banner was shown in between.
+    func testNothingFitsIsReportedOnceAsAFailure() throws {
+        let spy = FailureSpy()
+        try loadSlot(fitFilter: #"{"maxHeightRatio":0.05}"#, width: 393, height: 852, delegate: spy)
+        XCTAssertEqual(spy.errors.map(\.code), [AURemoteConfigBannerView.noFittingSizeErrorCode])
+        XCTAssertEqual(spy.errors.first?.domain, AURemoteConfigBannerView.errorDomain)
+        owner.load(in: container, rootViewController: host, delegate: spy)
+        XCTAssertEqual(spy.errors.count, 1, "a repeated load in the same state reports nothing new")
+
+        // Taller window: 0.05 x 1000 = 50 lets the 320x50 fit, so a banner is built.
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 1000)
+        host.view.layoutIfNeeded()
+        owner.load(in: container, rootViewController: host, delegate: spy)
+        XCTAssertNotNil(banner)
+
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        host.view.layoutIfNeeded()
+        owner.load(in: container, rootViewController: host, delegate: spy)
+        XCTAssertNil(banner, "the banner that no longer fits is removed")
+        XCTAssertEqual(spy.errors.count, 2)
+    }
+
+    /// After a no-fit there is no banner, so no refresh would ever measure the slot again: the view
+    /// watches it and builds the banner once a size fits, without another `load` from the host.
+    func testASlotWhereNothingFittedIsBuiltOnceItsSpaceAllowsASize() throws {
+        let spy = FailureSpy()
+        try loadSlot(fitFilter: #"{"maxHeightRatio":0.05}"#, width: 393, height: 852, delegate: spy)
+        XCTAssertNil(banner)
+        // Taller window: 0.05 x 1000 = 50 lets the 320x50 fit.
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 1000)
+        window.layoutIfNeeded()
+        host.view.layoutIfNeeded()
+        let built = expectation(for: NSPredicate { [unowned self] _, _ in
+            MainActor.assumeIsolated { self.banner != nil }
+        }, evaluatedWith: nil)
+        wait(for: [built], timeout: 2)
+        XCTAssertEqual(spy.errors.count, 1, "building reports nothing")
+    }
+
+    func testAResizeAfterWhichStillNothingFitsStaysQuiet() throws {
+        let spy = FailureSpy()
+        try loadSlot(fitFilter: #"{"maxHeightRatio":0.01}"#, width: 393, height: 852, delegate: spy)
+        window.frame = CGRect(x: 0, y: 0, width: 852, height: 393)
+        window.layoutIfNeeded()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertNil(banner)
+        XCTAssertEqual(spy.errors.count, 1, "the same no-fit state is reported once")
+    }
+
+    func testADestroyedSlotIsNotBuiltOnALaterResize() throws {
+        try loadSlot(fitFilter: #"{"maxHeightRatio":0.05}"#, width: 393, height: 852)
+        owner.destroy()
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 1000)
+        window.layoutIfNeeded()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertNil(banner)
+    }
+
+    func testAPublisherCannotSetTheBreakpointKey() throws {
+        try loadSlot(fitFilter: #"{"maxHeightRatio":0.35}"#, width: 393, height: 852)
+        owner.addSlotTargeting(key: "au_bp", value: "1")
+        XCTAssertEqual(owner.slotTargeting.effective["au_bp"], ["390"])
     }
 
     func testAWiderContainerLoadsAgainWithTheNewSizes() throws {

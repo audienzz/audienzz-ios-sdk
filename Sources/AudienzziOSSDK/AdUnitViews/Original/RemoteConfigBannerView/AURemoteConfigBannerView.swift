@@ -43,6 +43,14 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
     /// Defaults to `false`, where the container follows the ad. Set it before `load(in:)`.
     @objc public var hostSizesContainer = false
 
+    /// Error domain of the failures this view reports itself (not Google's).
+    public static let errorDomain = "com.audienzz.sdk"
+    /// Error code reported through the delegate's `bannerView(_:didFailToReceiveAdWithError:)`
+    /// when the ad config's size mapping or fit filter leaves no GAM size for this slot: nothing is
+    /// requested, and a banner shown before (e.g. before a rotation) has been removed, so the host
+    /// can collapse the slot. Same code on Android and in the Flutter and React Native bridges.
+    public static let noFittingSizeErrorCode = 1001
+
     // MARK: - Delivery settings
     //
     // Lazy loading and the prefetch margin are backend-driven only: the ad config's `lazyLoad` and
@@ -169,6 +177,12 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         let fitWidth: CGFloat?
     }
     private var activePlan: BuildPlan?
+    /// Whether the current no-fit state was already reported (see ``reportNoFittingSize``).
+    private var reportedNoFittingSize = false
+    /// After a no-fit there is no banner, so no refresh would ever measure the slot again. These
+    /// watch the container and the root view until the next build or retirement (see
+    /// ``watchSpaceAfterNoFit``).
+    private var noFitObservations: [NSKeyValueObservation] = []
 
     /// Clear distance and refresh on return of the current banner (see
     /// ``resolvedSlotDistanceSettings(for:)``); `nil` when neither is on.
@@ -285,6 +299,9 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
                     "[AURemoteConfigBannerView] \(adConfigId): no configured size fits \(space) — not requesting"
                 )
                 retireCurrentBanner(reason: "no size fits")
+                reportNoFittingSize(delegate: delegate, space: space)
+                watchSpaceAfterNoFit(container: container, rootViewController: rootViewController,
+                                     size: size, delegate: delegate, space: space)
                 return
             }
         }
@@ -384,6 +401,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         let delegate = plan.delegate
         activeLoadKey = plan.key
         activePlan = plan
+        reportedNoFittingSize = false
+        noFitObservations = []
         slotSize = initialLayoutSize
         loadGeneration += 1
         let generation = loadGeneration
@@ -432,9 +451,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         bannerView.keepsAdAcrossPages = galleryMode && !remoteConfig.config.refreshOnBack
         bannerView.resizeToPrebidCreative = remoteConfig.config.resizeToPrebidCreative ?? true
         bannerView.requestContext = requestContext
-        slotTargeting.setRemote(Self.remoteTargeting(
-            remoteConfig.targeting, fitBreakpoint: plan.fitBreakpoint, sizeMapping: plan.sizeMappingValue
-        ))
+        slotTargeting.setRemote(remoteConfig.targeting)
+        slotTargeting.setSdk(Self.sizeKeyValues(fitBreakpoint: plan.fitBreakpoint, sizeMapping: plan.sizeMappingValue))
         bannerView.slotTargeting = slotTargeting
         self.bannerView = bannerView
         // So the delivery trace reports the ad config the publisher configured, not the Prebid
@@ -599,6 +617,7 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
     /// previous load left outstanding.
     private func retireCurrentBanner(reason: String) {
         loadGeneration += 1
+        noFitObservations = []
         NSLayoutConstraint.deactivate(ownedConstraints)
         ownedConstraints.removeAll()
         activeLoadKey = nil
@@ -629,6 +648,52 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         }
         if pendingHostCover {
             banner.pauseSmartRefresh()
+        }
+    }
+
+    /// Tells the delegate once that nothing is requested because no size fits, so the host can
+    /// collapse the slot. Once per no-fit state: React Native calls `load` on every layout pass, and
+    /// a build resets it. Google's delegate API needs a banner, so it gets an unloaded placeholder.
+    @MainActor
+    private func reportNoFittingSize(delegate: GoogleMobileAds.BannerViewDelegate?, space: AUSizeFitFilter.Space) {
+        guard !reportedNoFittingSize else { return }
+        reportedNoFittingSize = true
+        guard let delegate else { return }
+        let error = NSError(
+            domain: Self.errorDomain,
+            code: Self.noFittingSizeErrorCode,
+            userInfo: [NSLocalizedDescriptionKey: "No configured ad size fits the slot"]
+        )
+        delegate.bannerView?(GoogleMobileAds.BannerView(adSize: AdSizeBanner), didFailToReceiveAdWithError: error)
+    }
+
+    /// Loads again (same container, size and delegate) once the slot's space differs from `space`, the
+    /// one nothing fitted: a rotation, split view or a host that resizes the container. A load that
+    /// still finds nothing watches again and reports nothing new; one that fits builds the banner.
+    @MainActor
+    private func watchSpaceAfterNoFit(
+        container: UIView,
+        rootViewController: UIViewController,
+        size: CGSize?,
+        delegate: GoogleMobileAds.BannerViewDelegate?,
+        space: AUSizeFitFilter.Space
+    ) {
+        let generation = loadGeneration
+        let changed: () -> Void = { [weak self, weak container, weak rootViewController, weak delegate] in
+            // Next main-loop turn: the bounds change arrives mid-layout.
+            Task { @MainActor in
+                guard let self, self.loadGeneration == generation,
+                      let container, let rootViewController,
+                      AUSizeFitFilter.space(container: container, rootViewController: rootViewController) != space
+                else { return }
+                AULogEvent.logDebug(
+                    "[AURemoteConfigBannerView] \(self.adConfigId): slot space changed after no fit — measuring again"
+                )
+                self.load(in: container, size: size, rootViewController: rootViewController, delegate: delegate)
+            }
+        }
+        noFitObservations = [container.layer, rootViewController.view.layer].map {
+            $0.observe(\.bounds, options: [.new]) { _, _ in changed() }
         }
     }
 
@@ -670,19 +735,14 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         return (adjusted, rule)
     }
 
-    /// The ad config's key-values plus `au_bp` when the fit filter or the size mapping is on, and
-    /// `au_sm` when a size-mapping rule matched. Kept in the remote layer of ``slotTargeting``: they
-    /// belong to the config, not to the publisher's own keys.
-    internal static func remoteTargeting(
-        _ targeting: [String: [String]]?,
-        fitBreakpoint: String?,
-        sizeMapping: String? = nil
-    ) -> [String: [String]]? {
-        guard fitBreakpoint != nil || sizeMapping != nil else { return targeting }
-        var merged = targeting ?? [:]
-        if let fitBreakpoint { merged["au_bp"] = [fitBreakpoint] }
-        if let sizeMapping { merged["au_sm"] = [sizeMapping] }
-        return merged
+    /// `au_bp` when the fit filter or the size mapping is on, and `au_sm` when a size-mapping rule
+    /// matched. SDK-owned (``AUSlotTargeting/sdkOwnedKeys``): the slot's SDK layer, so neither the ad
+    /// config's `targeting` nor the publisher can add values under these names.
+    internal static func sizeKeyValues(fitBreakpoint: String?, sizeMapping: String?) -> [String: String] {
+        var values: [String: String] = [:]
+        if let fitBreakpoint { values["au_bp"] = fitBreakpoint }
+        if let sizeMapping { values["au_sm"] = sizeMapping }
+        return values
     }
 
     /// Whether the slot's space now calls for another size set than the current banner was built

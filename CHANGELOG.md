@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Ad sizes per slot: `config.sizeMapping` and `config.fitFilter`** (remote-config banners).
+  - `sizeMapping` gives size lists per slot width (and optionally window height), so a tablet or
+    landscape slot can request 728x90, 800x250 or 970x250 while a phone requests 320x50 and 300x250.
+  - `fitFilter` keeps only the sizes that fit the slot's width and a share of the window height.
+  - Both are checked again before every request, so a rotation or split view rebuilds the banner
+    for the new space.
+  - When no size is left, nothing is requested, and the delegate gets one failure with code
+    `AURemoteConfigBannerView.noFittingSizeErrorCode` (1001), so the host can collapse the slot.
+  - While nothing fits, the slot is watched: once it is resized and a size fits, the banner is built
+    and loads without another call from the app.
+  - New SDK-owned key-values `au_bp` (slot width, rounded down to 10) and `au_sm` (matched rule).
+    They need to be created in GAM.
+  - Off unless the ad config has the blocks. See `docs/ad-sizes-per-slot.md`.
 - **Inline adaptive banners request their adaptive size.** With `adaptiveBannerConfig.enabled`,
   the SDK built the inline adaptive size but sent GAM only the config's fixed sizes: Google takes
   the request sizes from `validAdSizes` alone and does not add the banner's own size. The adaptive
