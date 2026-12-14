@@ -652,7 +652,7 @@ Ad view used for displaying interstitial (full-screen) ads.
 | `AUInterstitialView` | `configId: String`, `isLazyLoad: Bool`, `minWidthPerc: Int`, `minHeightPerc: Int` | Creates a new `AUInterstitialView` with a minimum size in percentage. ConfigId - refers to prebid config id |
 | `AUInterstitialView` | `configId: String`                                               | Creates a new `AUInterstitialView` (lazy). ConfigId - refers to prebid config id                                   |
 
-An interstitial's formats and API frameworks are not arguments: they are backend-controlled (`prebidConfig.format` / `prebidConfig.apis`), and a hand-built `AUInterstitialView` requests banner + video with MRAID 1/2/3 + OMID 1. The `api` of its `bannerParameters` / `videoParameters` is ignored. See [docs/interstitial-capabilities.md](docs/interstitial-capabilities.md).
+An interstitial's formats and API frameworks are not arguments: they are backend-controlled (`prebidConfig.format` / `prebidConfig.apis`), and a hand-built `AUInterstitialView` requests banner only with MRAID 1/2/3 + OMID 1 (as does an ad config without a format). The `api` of its `bannerParameters` / `videoParameters` is ignored. See [docs/interstitial-capabilities.md](docs/interstitial-capabilities.md).
 
 **Methods:**
 
