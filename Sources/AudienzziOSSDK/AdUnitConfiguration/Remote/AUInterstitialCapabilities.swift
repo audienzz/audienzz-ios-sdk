@@ -26,7 +26,10 @@ import PrebidMobile
 ///
 /// Validation (mirrored exactly by Android and pinned by the same table in both test suites):
 /// - `format` must be exactly `banner`, `video` or `bannerAndVideo`; anything else, including a
-///   missing or non-string value, is `bannerAndVideo`.
+///   missing or non-string value, is `banner`. Banner is the default because an interstitial's
+///   bid is rendered by a GAM display creative (Prebid Universal Creative), which cannot play a
+///   video bid: asking for video by default only produced blank interstitials and kept bidders
+///   such as Xandr from bidding banner. Video is opt-in per ad config.
 /// - `apis` keeps, in backend order and without duplicates, only the frameworks the renderer
 ///   supports ([3, 5, 6, 7]: MRAID 1, MRAID 2, MRAID 3, OMID 1). If nothing usable is left — the
 ///   key is missing, not an array, empty, or holds only unsupported or non-integer values — it is
@@ -49,7 +52,7 @@ internal struct AUInterstitialCapabilities: Equatable {
     /// interstitial can receive. VPAID (1, 2) and ORMMA (4) are not, and are never advertised.
     static let supportedApis: [Int] = [3, 5, 6, 7]
 
-    static let `default` = AUInterstitialCapabilities(format: .bannerAndVideo, apis: supportedApis)
+    static let `default` = AUInterstitialCapabilities(format: .banner, apis: supportedApis)
 
     static func resolve(format rawFormat: String?, apis rawApis: [Int]?) -> AUInterstitialCapabilities {
         let format = rawFormat.flatMap(Format.init(rawValue:)) ?? Self.default.format
