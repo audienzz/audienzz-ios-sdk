@@ -10,6 +10,14 @@
   its own tab bar) instead of docking it to the screen edge: it takes space in the layout (0 until
   the first ad, then ad plus tab), never touches the safe area, loads at once whatever `lazyLoad`
   says, and reports its height through `onInlineHeightChanged`; `isInline` tells the mode.
+- **Interstitials request banner only by default.** An interstitial whose ad config has no
+  `prebidConfig.format` (or an unknown value), and every hand-built interstitial, used to ask for
+  banner + video. The bid is rendered by a GAM display creative (Prebid Universal Creative), which
+  cannot play a video bid, and with video in the impression Xandr bid no banner line item: the
+  ESH interstitials got no Xandr demand until their configs were set to `banner`. The default is
+  now `banner`; `video` and `bannerAndVideo` stay available per ad config. The analytics subtype
+  of a default interstitial changes from `multiformat` to `html`. See
+  `docs/interstitial-capabilities.md`.
 - **Inline adaptive banners request their adaptive size.** With `adaptiveBannerConfig.enabled`,
   the SDK built the inline adaptive size but sent GAM only the config's fixed sizes: Google takes
   the request sizes from `validAdSizes` alone and does not add the banner's own size. The adaptive
