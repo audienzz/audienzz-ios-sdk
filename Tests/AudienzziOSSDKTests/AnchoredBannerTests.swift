@@ -39,6 +39,7 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
     override func tearDown() {
         MainActor.assumeIsolated {
             AUAnchoredBannerView.resetClosedForSession()
+            AUAnchoredBannerView.resetCollapsibleCapForSession()
             anchor?.detach(); owner?.destroy()
             window?.isHidden = true
             anchor = nil; owner = nil; window = nil; host = nil
@@ -94,6 +95,14 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         anchor = a
         a.attach(to: host)
         host.view.layoutIfNeeded()
+        // Hidden until the first ad: the slot is reserved, but no bar, tab or inset yet.
+        XCTAssertTrue(a.isEmpty)
+        XCTAssertEqual(host.additionalSafeAreaInsets.bottom, 0, accuracy: 0.5)
+        XCTAssertFalse(a.isUserInteractionEnabled)
+        XCTAssertFalse(a.subviews.contains { $0 is UIButton && !$0.isHidden })
+        XCTAssertGreaterThan(a.frame.height, 0, "the slot stays measurable for the viewport gate")
+        a.eventsForTesting.bannerViewDidReceiveAd(AdManagerBannerView(adSize: AdSizeBanner))
+        host.view.layoutIfNeeded()
         let expected = largeAnchoredAdaptiveBanner(width: 390).size.height
         XCTAssertEqual(a.frame.height, expected, accuracy: 0.5)
         XCTAssertEqual(a.frame.maxY, host.view.bounds.maxY - (host.view.safeAreaInsets.bottom - expected - AUAnchoredBannerView.tabHeight), accuracy: 0.5)
@@ -112,6 +121,7 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         var reported: [Bool] = []
         a.onCollapseChanged = { reported.append($0) }
         a.attach(to: host)
+        a.eventsForTesting.bannerViewDidReceiveAd(AdManagerBannerView(adSize: AdSizeBanner))
         let tab = AUAnchoredBannerView.tabHeight
         let expected = largeAnchoredAdaptiveBanner(width: 390).size.height
 
@@ -135,6 +145,7 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         a.showsCollapseTab = false
         anchor = a
         a.attach(to: host)
+        a.eventsForTesting.bannerViewDidReceiveAd(AdManagerBannerView(adSize: AdSizeBanner))
         XCTAssertEqual(host.additionalSafeAreaInsets.bottom, largeAnchoredAdaptiveBanner(width: 390).size.height, accuracy: 0.5)
     }
 
@@ -169,6 +180,7 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         a.controlStyle = .none
         anchor = a
         a.attach(to: host)
+        a.eventsForTesting.bannerViewDidReceiveAd(AdManagerBannerView(adSize: AdSizeBanner))
         XCTAssertFalse(a.subviews.contains { $0 is UIButton && !$0.isHidden })
         XCTAssertEqual(host.additionalSafeAreaInsets.bottom, largeAnchoredAdaptiveBanner(width: 390).size.height, accuracy: 0.5)
     }
@@ -296,13 +308,15 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         (google.validAdSizes ?? []).map { adSizeFor(nsValue: $0).size }
     }
 
-    private func attachedAnchor(configure: (AUAnchoredBannerView) -> Void = { _ in }) throws -> AUAnchoredBannerView {
+    /// `filled`: the first ad arrived (the bar, tab and inset only show from then on).
+    private func attachedAnchor(filled: Bool = true, configure: (AUAnchoredBannerView) -> Void = { _ in }) throws -> AUAnchoredBannerView {
         try install(type: "ANCHORED")
         let a = AUAnchoredBannerView(adConfigId: "anchor")
         a.banner.loadGoogle = { _, _ in }
         configure(a)
         anchor = a
         a.attach(to: host)
+        if filled { a.eventsForTesting.bannerViewDidReceiveAd(AdManagerBannerView(adSize: AdSizeBanner)) }
         host.view.layoutIfNeeded()
         return a
     }
@@ -365,6 +379,8 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         window.rootViewController = host
         window.isHidden = false
         host.view.layoutIfNeeded()
+        a.eventsForTesting.bannerViewDidReceiveAd(AdManagerBannerView(adSize: AdSizeBanner))
+        host.view.layoutIfNeeded()
         let system = window.safeAreaInsets.bottom
         XCTAssertGreaterThan(system, 0, "needs a simulator with a home indicator")
         XCTAssertEqual(a.frame.maxY, host.view.bounds.maxY - system, accuracy: 0.5)
@@ -398,6 +414,7 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         host.view.layoutIfNeeded()
         XCTAssertNotNil(a.superview)
         XCTAssertEqual(a.controlStyle, .close, "anchorConfig applied once the config arrives")
+        a.eventsForTesting.bannerViewDidReceiveAd(AdManagerBannerView(adSize: AdSizeBanner))
         XCTAssertEqual(host.additionalSafeAreaInsets.bottom, reserved + tabH, accuracy: 0.5)
         func banners(_ v: UIView) -> [AUBannerView] { v.subviews.flatMap { ($0 as? AUBannerView).map { [$0] } ?? banners($0) } }
         XCTAssertEqual(banners(a).count, 1, "banner built")
@@ -416,7 +433,7 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
     }
 
     func testFirstNoFillHidesBarThenFillRestoresIt() throws {
-        let a = try attachedAnchor()
+        let a = try attachedAnchor(filled: false)
         let gam = AdManagerBannerView(adSize: AdSizeBanner)
         a.eventsForTesting.bannerView(gam, didFailToReceiveAdWithError: NSError(domain: "t", code: 1))
         XCTAssertTrue(a.isEmpty)
@@ -447,7 +464,7 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
             func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) { failed += 1 }
         }
         let spy = Spy()
-        let a = try attachedAnchor { $0.delegate = spy }
+        let a = try attachedAnchor(filled: false) { $0.delegate = spy }
         let gam = AdManagerBannerView(adSize: AdSizeBanner)
         a.eventsForTesting.bannerView(gam, didFailToReceiveAdWithError: NSError(domain: "t", code: 1))
         a.eventsForTesting.bannerViewDidReceiveAd(gam)
@@ -509,5 +526,290 @@ final class AnchoredBannerTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(try XCTUnwrap(requested).adSize.size.width, 302, accuracy: 0.5)
         let tab = try XCTUnwrap(a.subviews.compactMap { $0 as? UIButton }.first)
         XCTAssertEqual(tab.frame.maxX, 390 - 44 - 12, accuracy: 0.5)
+    }
+
+    // MARK: - Collapsible frequency cap
+
+    private var visibleTab: Bool { anchor?.subviews.contains { $0 is UIButton && !$0.isHidden } ?? false }
+
+    private func collapsibleAnchor(max: Int = 0, interval: Int = 0, fillIsCollapsible: Bool = true) throws -> AUAnchoredBannerView {
+        try attachedAnchor(filled: false) {
+            $0.collapsible = true
+            $0.collapsibleMaxPerSession = max
+            $0.collapsibleMinIntervalSeconds = interval
+            $0.isCollapsibleFill = { _ in fillIsCollapsible }
+        }
+    }
+
+    private func fill(_ a: AUAnchoredBannerView) {
+        a.eventsForTesting.bannerViewDidReceiveAd(AdManagerBannerView(adSize: AdSizeBanner))
+    }
+
+    private func reattach(_ a: AUAnchoredBannerView) {
+        a.detach()
+        a.attach(to: host)
+        host.view.layoutIfNeeded()
+    }
+
+    func testNoCapKeepsAskingForCollapsible() throws {
+        let a = try collapsibleAnchor()
+        for _ in 0..<3 { fill(a); reattach(a) }
+        XCTAssertTrue(a.requestsCollapsible)
+        XCTAssertEqual(a.banner.collapsiblePlacement, "bottom")
+    }
+
+    func testMaxPerSessionTurnsLaterLoadsIntoNormalAnchor() throws {
+        let a = try collapsibleAnchor(max: 1)
+        XCTAssertTrue(a.requestsCollapsible)
+        XCTAssertEqual(a.banner.collapsiblePlacement, "bottom")
+        XCTAssertFalse(visibleTab, "Google's chevron, not ours")
+        fill(a)
+        reattach(a)
+        fill(a)
+        XCTAssertFalse(a.requestsCollapsible)
+        XCTAssertNil(a.banner.collapsiblePlacement)
+        XCTAssertTrue(visibleTab, "capped load is a normal anchor with our collapse tab")
+        XCTAssertEqual(host.additionalSafeAreaInsets.bottom, reserved + tabH, accuracy: 0.5)
+    }
+
+    func testRefreshFillsOfOneLoadCountOnce() throws {
+        let a = try collapsibleAnchor(max: 2)
+        fill(a); fill(a); fill(a)
+        reattach(a)
+        XCTAssertTrue(a.requestsCollapsible, "one load = one expansion")
+        fill(a)
+        reattach(a)
+        XCTAssertFalse(a.requestsCollapsible)
+    }
+
+    func testNonCollapsibleFillDoesNotCount() throws {
+        let a = try collapsibleAnchor(max: 1, fillIsCollapsible: false)
+        fill(a)
+        reattach(a)
+        XCTAssertTrue(a.requestsCollapsible)
+    }
+
+    func testMinIntervalBetweenExpansions() throws {
+        var now = Date(timeIntervalSince1970: 1_000)
+        CollapsibleCap.now = { now }
+        let a = try collapsibleAnchor(interval: 60)
+        fill(a)
+        now += 59
+        reattach(a)
+        XCTAssertFalse(a.requestsCollapsible)
+        fill(a)   // a normal anchor's fill must not restart the interval
+        now += 2
+        reattach(a)
+        XCTAssertTrue(a.requestsCollapsible)
+    }
+
+    func testCapIsPerAdConfigAndResettable() throws {
+        _ = try collapsibleAnchor(max: 1)
+        CollapsibleCap.record("anchor")
+        XCTAssertFalse(CollapsibleCap.allows("anchor", maxPerSession: 1, minIntervalSeconds: 0))
+        XCTAssertTrue(CollapsibleCap.allows("other", maxPerSession: 1, minIntervalSeconds: 0))
+        AUAnchoredBannerView.resetCollapsibleCapForSession()
+        XCTAssertTrue(CollapsibleCap.allows("anchor", maxPerSession: 1, minIntervalSeconds: 0))
+    }
+
+    func testRemoteCapIsAppliedAndAppValueWins() throws {
+        try install(type: "ANCHORED", anchorConfig: """
+        {"collapsible":true,"collapsibleMaxPerSession":2,"collapsibleMinIntervalSeconds":300}
+        """)
+        let a = AUAnchoredBannerView(adConfigId: "anchor")
+        a.banner.loadGoogle = { _, _ in }
+        a.collapsibleMinIntervalSeconds = 0
+        anchor = a
+        a.attach(to: host)
+        XCTAssertTrue(a.requestsCollapsible)
+        XCTAssertEqual(a.collapsibleMaxPerSession, 2)
+        XCTAssertEqual(a.collapsibleMinIntervalSeconds, 0, "app value wins")
+    }
+
+    func testCapDecisionIsReEvaluatedOnWidthReload() throws {
+        let a = try collapsibleAnchor(max: 1)
+        fill(a)
+        host.additionalSafeAreaInsets.left += 40
+        host.view.layoutIfNeeded()
+        let exp = expectation(description: "reload"); DispatchQueue.main.async { exp.fulfill() }
+        wait(for: [exp], timeout: 1)
+        XCTAssertFalse(a.requestsCollapsible, "a new request id after rotation would expand again")
+        XCTAssertNil(a.banner.collapsiblePlacement)
+    }
+
+    // MARK: - closeDuration / show triggers
+
+    func testParseDuration() {
+        XCTAssertEqual(AUAnchoredBannerView.parseDuration("30m"), 1800)
+        XCTAssertEqual(AUAnchoredBannerView.parseDuration("24h"), 86400)
+        XCTAssertEqual(AUAnchoredBannerView.parseDuration("7d"), 604800)
+        XCTAssertNil(AUAnchoredBannerView.parseDuration("soon"))
+        XCTAssertNil(AUAnchoredBannerView.parseDuration("0h"))
+    }
+
+    func testPageCloseShowsAgainOnNextAttach() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"control":"CLOSE","closeDuration":"PAGE"}"#)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        let closed = expectation(description: "closed"); a.onClose = { closed.fulfill() }
+        a.close(); wait(for: [closed], timeout: 2)
+        XCTAssertFalse(a.isClosedForSession)
+        a.attach(to: host)
+        XCTAssertNotNil(a.superview)
+    }
+
+    func testTimedCloseIsPersisted() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"control":"CLOSE","closeDuration":"24h"}"#)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        let closed = expectation(description: "closed"); a.onClose = { closed.fulfill() }
+        a.close(); wait(for: [closed], timeout: 2)
+        let until = try XCTUnwrap(UserDefaults.standard.object(forKey: "au_anchor_closed_until_anchor") as? Date)
+        XCTAssertEqual(until.timeIntervalSinceNow, 86400, accuracy: 60)
+        // A fresh view (as after an app restart) stays hidden.
+        let b = AUAnchoredBannerView(adConfigId: "anchor")
+        XCTAssertTrue(b.isClosedForSession)
+        b.attach(to: host)
+        XCTAssertNil(b.superview)
+    }
+
+    func testScrollTriggerWaitsForScroll() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"showAfterScrollPoints":300}"#)
+        let scroll = UIScrollView(frame: host.view.bounds)
+        scroll.contentSize = CGSize(width: 390, height: 3000)
+        host.view.addSubview(scroll)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        XCTAssertNil(a.superview, "hidden until the user scrolls")
+        scroll.contentOffset = CGPoint(x: 0, y: 100)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertNil(a.superview)
+        scroll.contentOffset = CGPoint(x: 0, y: 320)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertNotNil(a.superview)
+    }
+
+    func testScrollTriggerWithoutScrollViewShowsImmediately() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"showAfterScrollPoints":300}"#)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        XCTAssertNotNil(a.superview)
+    }
+
+    func testDelayTrigger() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"showAfterSeconds":0.2}"#)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        XCTAssertNil(a.superview)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertNotNil(a.superview)
+    }
+
+    func testDetachCancelsPendingTrigger() throws {
+        try install(type: "ANCHORED", anchorConfig: #"{"showAfterSeconds":0.2}"#)
+        let a = AUAnchoredBannerView(adConfigId: "anchor"); anchor = a
+        a.attach(to: host)
+        a.detach()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertNil(a.superview)
+    }
+
+    // MARK: - Inline mode
+
+    /// A container above a stand-in for the app's own tab bar, sized by the anchor.
+    private func inlineAnchor(position: AUAnchoredBannerView.Position = .bottom,
+                              requested: XCTestExpectation? = nil) throws -> (AUAnchoredBannerView, UIView, [CGFloat]) {
+        try install(type: "ANCHORED")
+        let tabBar = UIView(); tabBar.translatesAutoresizingMaskIntoConstraints = false
+        let container = UIView(); container.translatesAutoresizingMaskIntoConstraints = false
+        host.view.addSubview(tabBar); host.view.addSubview(container)
+        NSLayoutConstraint.activate([
+            tabBar.leadingAnchor.constraint(equalTo: host.view.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: host.view.trailingAnchor),
+            tabBar.bottomAnchor.constraint(equalTo: host.view.bottomAnchor),
+            tabBar.heightAnchor.constraint(equalToConstant: 83),
+            container.leadingAnchor.constraint(equalTo: host.view.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: host.view.trailingAnchor),
+            container.bottomAnchor.constraint(equalTo: tabBar.topAnchor),
+        ])
+        let a = AUAnchoredBannerView(adConfigId: "anchor")
+        a.banner.loadGoogle = { _, _ in requested?.fulfill() }
+        a.position = position
+        anchor = a
+        var heights: [CGFloat] = []
+        a.onInlineHeightChanged = { heights.append($0) }
+        a.attachInline(to: container, rootViewController: host)
+        host.view.layoutIfNeeded()
+        // Captured by value for the caller: read `heights` again through the returned closure.
+        return (a, container, heights)
+    }
+
+    func testInlineIsZeroHighUntilTheFirstAdAndLoadsAtOnce() throws {
+        let requested = expectation(description: "request without a viewport check")
+        let (a, container, _) = try inlineAnchor(requested: requested)
+        wait(for: [requested], timeout: 2)
+        XCTAssertTrue(a.isInline)
+        XCTAssertTrue(a.isEmpty)
+        XCTAssertEqual(container.frame.height, 0, accuracy: 0.5)
+        XCTAssertEqual(host.additionalSafeAreaInsets.bottom, 0, accuracy: 0.5)
+    }
+
+    func testInlineFillTakesAdPlusTabAboveTheTabBar() throws {
+        var heights: [CGFloat] = []
+        let (a, container, _) = try inlineAnchor()
+        a.onInlineHeightChanged = { heights.append($0) }
+        fill(a)
+        host.view.layoutIfNeeded()
+        XCTAssertFalse(a.isEmpty)
+        XCTAssertEqual(container.frame.height, reserved + tabH, accuracy: 0.5)
+        XCTAssertEqual(container.frame.maxY, host.view.bounds.maxY - 83, accuracy: 0.5, "above the app's tab bar")
+        XCTAssertEqual(heights.last ?? 0, reserved + tabH, accuracy: 0.5)
+        XCTAssertEqual(host.additionalSafeAreaInsets.bottom, 0, accuracy: 0.5, "inline never touches the safe area")
+        let tab = try XCTUnwrap(a.subviews.compactMap { $0 as? UIButton }.first)
+        XCTAssertFalse(tab.isHidden)
+        XCTAssertEqual(tab.frame.minY, 0, accuracy: 0.5, "tab inside the anchor, on top")
+        XCTAssertTrue(a.isUserInteractionEnabled)
+    }
+
+    func testInlineTopPositionPutsTheTabBelow() throws {
+        let (a, container, _) = try inlineAnchor(position: .top)
+        fill(a)
+        host.view.layoutIfNeeded()
+        let tab = try XCTUnwrap(a.subviews.compactMap { $0 as? UIButton }.first)
+        XCTAssertEqual(tab.frame.maxY, container.bounds.height, accuracy: 0.5)
+    }
+
+    func testInlineCollapseKeepsOnlyTheTab() throws {
+        let (a, container, _) = try inlineAnchor()
+        fill(a)
+        a.setCollapsed(true, animated: false)
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(container.frame.height, tabH, accuracy: 0.5)
+        a.setCollapsed(false, animated: false)
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(container.frame.height, reserved + tabH, accuracy: 0.5)
+    }
+
+    func testInlineNoFillStaysZeroAndDetachReportsZero() throws {
+        var heights: [CGFloat] = []
+        let (a, container, _) = try inlineAnchor()
+        a.onInlineHeightChanged = { heights.append($0) }
+        a.eventsForTesting.bannerView(AdManagerBannerView(adSize: AdSizeBanner),
+                                      didFailToReceiveAdWithError: NSError(domain: "t", code: 1))
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(container.frame.height, 0, accuracy: 0.5)
+        fill(a)
+        a.detach()
+        XCTAssertEqual(heights.last ?? -1, 0, accuracy: 0.5)
+        XCTAssertNil(a.superview)
+    }
+
+    func testDockedAttachAfterInlineUsesTheSafeAreaAgain() throws {
+        let (a, _, _) = try inlineAnchor()
+        a.attach(to: host)
+        fill(a)
+        host.view.layoutIfNeeded()
+        XCTAssertFalse(a.isInline)
+        XCTAssertEqual(host.additionalSafeAreaInsets.bottom, reserved + tabH, accuracy: 0.5)
     }
 }
