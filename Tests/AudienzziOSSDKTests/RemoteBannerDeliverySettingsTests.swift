@@ -76,8 +76,8 @@ final class RemoteBannerDeliverySettingsTests: AudienzzLifecycleTestCase {
         let view = AURemoteConfigBannerView(adConfigId: "unconfigured")
         XCTAssertTrue(view.resolvedLazyLoad(for: config("unconfigured")),
                       "remote-config banners wait for the viewport unless something asks otherwise")
-        XCTAssertEqual(view.resolvedPrefetchMarginPoints(for: config("unconfigured")), 0,
-                       "no prefetch distance means no prefetch: the slot loads when it is on screen")
+        XCTAssertEqual(view.resolvedPrefetchMarginPoints(for: config("unconfigured")), 200,
+                       "no prefetch distance means 200 pt, as in every released SDK")
     }
 
     func testTheAdConfigOverridesTheSdkDefaults() {
@@ -262,8 +262,13 @@ final class RemoteBannerDeliverySettingsTests: AudienzzLifecycleTestCase {
 
         let withoutPrefetch = try XCTUnwrap(try settings(
             #"{"adType": "banner", "refreshOnReturnMinSeconds": 10}"#))
-        XCTAssertEqual(withoutPrefetch.prefetch, 0)
-        XCTAssertEqual(withoutPrefetch.returnDistance, 0)
+        XCTAssertEqual(withoutPrefetch.prefetch, 200, "no prefetch distance means the 200 default")
+        XCTAssertEqual(withoutPrefetch.returnDistance, 200)
+
+        let noPrefetch = try XCTUnwrap(try settings(
+            #"{"adType": "banner", "prefetchDistanceDp": 0, "refreshOnReturnMinSeconds": 10}"#))
+        XCTAssertEqual(noPrefetch.prefetch, 0, "an explicit 0 turns prefetch off")
+        XCTAssertEqual(noPrefetch.returnDistance, 0)
 
         let explicit = try XCTUnwrap(try settings(#"""
         {"adType": "banner", "prefetchDistanceDp": 700, "refreshOnReturnMinSeconds": 10,
