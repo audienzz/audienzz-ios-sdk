@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Anchor: hidden until the first ad, and inline mode.** `AUAnchoredBannerView` no longer shows
+  its bar, tab or safe-area inset before the first ad arrives: the slot is reserved but
+  transparent (touches pass through), and the bar and tab fade in on fill; with no fill nothing
+  appears. The ad itself is never hidden, so the viewport gate and impressions are unchanged. New
+  `attachInline(to:rootViewController:)` puts the anchor in a container the app places (e.g. above
+  its own tab bar) instead of docking it to the screen edge: it takes space in the layout (0 until
+  the first ad, then ad plus tab), never touches the safe area, loads at once whatever `lazyLoad`
+  says, and reports its height through `onInlineHeightChanged`; `isInline` tells the mode.
+- **Interstitials request banner only by default.** An interstitial whose ad config has no
+  `prebidConfig.format` (or an unknown value), and every hand-built interstitial, used to ask for
+  banner + video. The bid is rendered by a GAM display creative (Prebid Universal Creative), which
+  cannot play a video bid, and with video in the impression Xandr bid no banner line item: the
+  ESH interstitials got no Xandr demand until their configs were set to `banner`. The default is
+  now `banner`; `video` and `bannerAndVideo` stay available per ad config. The analytics subtype
+  of a default interstitial changes from `multiformat` to `html`. See
+  `docs/interstitial-capabilities.md`.
 - **Ad sizes per slot: `config.sizeMapping` and `config.fitFilter`** (remote-config banners).
   - `sizeMapping` gives size lists per slot width (and optionally window height), so a tablet or
     landscape slot can request 728x90, 800x250 or 970x250 while a phone requests 320x50 and 300x250.
@@ -56,6 +72,25 @@
 - **Breaking default: `prefetchDistanceDp: null` now means no prefetch** (the slot loads when it
   enters the viewport); it used to mean a hidden 200 pt. The backend migrates existing `null`
   placements to an explicit 200 before this version is used.
+- **Anchor close duration and show triggers.** `AUAnchoredBannerView` reads three new
+  `anchorConfig` fields (app values on the view win): `closeDuration` (`SESSION` default, `PAGE` =
+  shows again on the next attach, or `<n>m` / `<n>h` / `<n>d`, stored in `UserDefaults` under
+  `au_anchor_closed_until_<adConfigId>` and surviving app restarts), `showAfterScrollPoints`
+  (points scrolled in the largest vertical `UIScrollView` the SDK finds in the host, or
+  `triggerScrollView`) and `showAfterSeconds`. With a show condition the anchor neither lays out
+  nor loads until the first condition is met; a scroll condition without a scroll view (and no
+  delay) shows at once, and `detach()` cancels a pending trigger. New API: `closeDuration` /
+  `CloseDuration`, `closeDurationSeconds`, `showAfterScrollPoints`, `showAfterSeconds`,
+  `triggerScrollView`, `isWaitingForTrigger`, `parseDuration(_:)`; `resetClosedForSession()` also
+  clears timed closes.
+- **Anchor ads: frequency cap for the collapsible overlay.** Google opens a collapsible anchor
+  expanded over the content once per load, so every new screen expanded it again.
+  `AUAnchoredBannerView.collapsibleMaxPerSession` (expanded ads per ad config and app session) and
+  `collapsibleMinIntervalSeconds` (time between two of them) cap that; a capped load asks for a
+  normal anchored banner and shows the collapse tab, if set. Backend: `anchorConfig.collapsibleMaxPerSession`
+  / `collapsibleMinIntervalSeconds`; app values win; `0` / missing = no cap. Only a collapsible
+  ad that filled counts (`BannerView.isCollapsible`). Counted in memory only, nothing stored on
+  the device. New: `requestsCollapsible`, `resetCollapsibleCapForSession()`.
 - **Anchor ads: `AUAnchoredBannerView`.** A remote-config banner docked to the bottom (or top)
   safe-area edge. `attach(to:)` adds it to a view controller and grows the host's
   `additionalSafeAreaInsets` by the banner height, so content laid out against the safe area is not
