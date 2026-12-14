@@ -69,9 +69,6 @@
   `AUBannerView.markContinuesSlot()` (before `createAd`, on a banner that replaces a cleared one
   with the same `requestContext`) and `refreshOnReturn(minSeconds:)` (refresh now if the creative is
   old enough; may start off screen, the host decides when the slot is back). Mirrors Android.
-- **Breaking default: `prefetchDistanceDp: null` now means no prefetch** (the slot loads when it
-  enters the viewport); it used to mean a hidden 200 pt. The backend migrates existing `null`
-  placements to an explicit 200 before this version is used.
 - **Anchor close duration and show triggers.** `AUAnchoredBannerView` reads three new
   `anchorConfig` fields (app values on the view win): `closeDuration` (`SESSION` default, `PAGE` =
   shows again on the next attach, or `<n>m` / `<n>h` / `<n>d`, stored in `UserDefaults` under

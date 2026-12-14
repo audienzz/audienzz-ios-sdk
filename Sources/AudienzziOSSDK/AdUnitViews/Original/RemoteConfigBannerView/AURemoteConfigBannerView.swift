@@ -819,14 +819,14 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         !galleryMode && !loadsEagerly && (remoteConfig.config.lazyLoad ?? Self.defaultLazyLoad)
     }
 
-    /// Resolved prefetch margin in points: the ad config's `prefetchDistanceDp`, else none (`0`,
-    /// the slot loads when it enters the viewport). `null` used to mean a hidden 200 pt; the
-    /// backend migrates those placements to an explicit 200.
+    /// Resolved prefetch margin in points: the ad config's `prefetchDistanceDp`, else 200. The
+    /// backend sends `null` for placements nobody tuned, and released SDKs read that as 200 too;
+    /// `0` turns prefetch off on every version.
     internal func resolvedPrefetchMarginPoints(for remoteConfig: RemoteAdConfiguration) -> CGFloat {
         CGFloat(remoteConfig.config.prefetchDistancePt ?? Self.defaultPrefetchDistancePt)
     }
 
-    private static let defaultPrefetchDistancePt = 0
+    private static let defaultPrefetchDistancePt = 200
 
     /// Clear distance and refresh on return, resolved from the ad config.
     internal struct SlotDistanceSettings: Equatable {

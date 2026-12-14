@@ -114,8 +114,8 @@ final class ArticleViewController: UIViewController {
 The call above implements step 3 too; do not report the same visit a second time from the router.
 Give the container a real width before loading; omit `size` for backend adaptive sizing. The SDK
 updates its height after creative sizing, so do not keep adding height constraints in callbacks.
-Lazy loading defaults to `true` with no prefetch margin unless the ad config sets
-`prefetchDistanceDp`; both are backend-controlled.
+Lazy loading defaults to `true` with a 200 pt prefetch margin unless the ad config sets
+`lazyLoad` / `prefetchDistanceDp`; both are backend-controlled.
 
 With `gamConfig.includeFluid: true` in the ad config, the banner also requests GAM's fluid size
 (for example fluid GAM native styles) next to its fixed sizes; Prebid keeps its fixed sizes. A
@@ -420,14 +420,12 @@ If raising it does not move the auction earlier, the ad component is not mountin
 | Setting | Ad config field (`config`) | Default |
 |---|---|---|
 | Lazy loading | `lazyLoad` | `true` — the auction waits for the viewport |
-| Prefetch margin | `prefetchDistanceDp` | none (`0`) — the slot loads when it enters the viewport |
+| Prefetch margin | `prefetchDistanceDp` | `200`; `0` = no prefetch, the slot loads when it enters the viewport |
 | Clear distance | `clearDistanceDp` | off |
 | Refresh on return: minimum ad age (s) | `refreshOnReturnMinSeconds` | off |
 | Refresh on return: distance | `refreshOnReturnDistanceDp` | the prefetch distance |
 
 A refreshed ad config that changes any of these replaces the banner on the next `load(...)` rather than coalescing into the old one.
-
-> `prefetchDistanceDp: null` meant 200 pt before this version. Placements that rely on that are migrated to an explicit `200` in the backend.
 
 **Keep the ad view mounted.** Distances are measured from the slot to the visible area (the screen and every clipping scroll view above the slot, on both axes):
 
