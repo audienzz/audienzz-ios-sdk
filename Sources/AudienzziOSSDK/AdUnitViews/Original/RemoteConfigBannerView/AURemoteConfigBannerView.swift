@@ -138,6 +138,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         /// another size set is a new load; a width change that keeps the sizes is not.
         let gamSizes: [String]
         let prebidSizes: [String]
+        /// The `minWidthDp` of the matched `sizeMapping` rule, `nil` when none matched (or off).
+        let sizeMappingRule: Int?
     }
     private var activeLoadKey: LoadKey?
 
@@ -155,8 +157,10 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         let key: LoadKey
         /// What the caller passed to `load`, so a fit-filter change can load again the same way.
         let requestedSize: CGSize?
-        /// The `au_bp` value, `nil` with the fit filter off.
+        /// The `au_bp` value, `nil` with the fit filter and the size mapping off.
         let fitBreakpoint: String?
+        /// The `au_sm` value: `minWidthDp` of the matched size-mapping rule, `nil` when none matched.
+        let sizeMappingValue: String?
         /// The window size the sizes were fitted to. Only a change of it (rotation, split view)
         /// triggers a re-check: after the first ad, a container without a host-set width takes the
         /// creative's width, which must not be read as a narrower slot.
@@ -263,13 +267,16 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
 
         // Fit filter: from here on the config carries only the sizes that fit this slot, so every
         // use below (request sizes, Prebid primary size, placeholder height) sees the filtered list.
+        // The size mapping runs first: its matched rule replaces the top-level lists, then the fit
+        // filter (if any) cuts those.
         var fitBreakpoint: String?
         var fitSpace: AUSizeFitFilter.Space?
-        if let fitFilter = remoteConfig.config.fitFilter {
+        var matchedRule: RemoteAdConfiguration.SizeMappingRule?
+        if Self.sizeAdjustmentActive(remoteConfig) {
             let space = AUSizeFitFilter.space(container: container, rootViewController: rootViewController)
             fitSpace = space
-            remoteConfig = Self.fitFiltered(remoteConfig, settings: fitFilter, space: space)
-            fitBreakpoint = AUSizeFitFilter.breakpointValue(for: space)
+            (remoteConfig, matchedRule) = Self.sizeAdjusted(remoteConfig, space: space)
+            fitBreakpoint = space.width > 0 ? AUSizeFitFilter.breakpointValue(for: space) : nil
             if remoteConfig.gamConfig.adSizes.isEmpty {
                 // Nothing fits: no request at all, adaptive or not (as on Android, which needs a
                 // fixed GAM size). A banner built for a larger space would no longer fit either,
@@ -335,7 +342,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
             hostSizesContainer: self.hostSizesContainer,
             slotDistance: resolvedSlotDistanceSettings(for: remoteConfig, log: true),
             gamSizes: remoteConfig.gamConfig.adSizes,
-            prebidSizes: remoteConfig.prebidConfig.adSizes
+            prebidSizes: remoteConfig.prebidConfig.adSizes,
+            sizeMappingRule: matchedRule?.minWidthDp
         )
         // An identical repeat is a no-op, not a second banner. React Native re-runs this whenever
         // any prop changes, and a publisher may call it from a layout pass that fires more than
@@ -358,7 +366,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
             includeFluid: includeFluid, container: container, rootViewController: rootViewController,
             delegate: delegate, key: requestedKey, requestedSize: size,
             fitBreakpoint: fitBreakpoint,
-            fitWindowSize: fitBreakpoint == nil ? nil : AUSizeFitFilter.windowSize(container: container, rootViewController: rootViewController),
+            sizeMappingValue: matchedRule.map { String($0.minWidthDp) },
+            fitWindowSize: fitSpace == nil ? nil : AUSizeFitFilter.windowSize(container: container, rootViewController: rootViewController),
             fitWidth: fitSpace?.width
         ), continuesSlot: false)
     }
@@ -423,7 +432,9 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         bannerView.keepsAdAcrossPages = galleryMode && !remoteConfig.config.refreshOnBack
         bannerView.resizeToPrebidCreative = remoteConfig.config.resizeToPrebidCreative ?? true
         bannerView.requestContext = requestContext
-        slotTargeting.setRemote(Self.remoteTargeting(remoteConfig.targeting, fitBreakpoint: plan.fitBreakpoint))
+        slotTargeting.setRemote(Self.remoteTargeting(
+            remoteConfig.targeting, fitBreakpoint: plan.fitBreakpoint, sizeMapping: plan.sizeMappingValue
+        ))
         bannerView.slotTargeting = slotTargeting
         self.bannerView = bannerView
         // So the delivery trace reports the ad config the publisher configured, not the Prebid
@@ -635,15 +646,42 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         return filtered
     }
 
-    /// The ad config's key-values plus `au_bp` when the fit filter is on. Kept in the remote layer
-    /// of ``slotTargeting``: it belongs to the config, not to the publisher's own keys.
+    /// Whether the fit filter or the size mapping is on: either needs the slot measured, checked
+    /// again before every load, and rebuilt when the result changes.
+    internal static func sizeAdjustmentActive(_ config: RemoteAdConfiguration) -> Bool {
+        config.config.fitFilter != nil || config.config.sizeMapping != nil
+    }
+
+    /// `config` with the matched size-mapping rule's lists in place of the top-level ones (none
+    /// matched: unchanged), then cut by the fit filter if it is on. Also returns the matched rule.
+    internal static func sizeAdjusted(
+        _ config: RemoteAdConfiguration,
+        space: AUSizeFitFilter.Space
+    ) -> (RemoteAdConfiguration, RemoteAdConfiguration.SizeMappingRule?) {
+        var adjusted = config
+        let rule = AUSizeMapping.match(config.config.sizeMapping, space: space)
+        if let rule {
+            adjusted.gamConfig.adSizes = rule.googleAdSizes
+            adjusted.prebidConfig.adSizes = rule.prebidAdSizes
+        }
+        if let fitFilter = config.config.fitFilter {
+            adjusted = fitFiltered(adjusted, settings: fitFilter, space: space)
+        }
+        return (adjusted, rule)
+    }
+
+    /// The ad config's key-values plus `au_bp` when the fit filter or the size mapping is on, and
+    /// `au_sm` when a size-mapping rule matched. Kept in the remote layer of ``slotTargeting``: they
+    /// belong to the config, not to the publisher's own keys.
     internal static func remoteTargeting(
         _ targeting: [String: [String]]?,
-        fitBreakpoint: String?
+        fitBreakpoint: String?,
+        sizeMapping: String? = nil
     ) -> [String: [String]]? {
-        guard let fitBreakpoint else { return targeting }
+        guard fitBreakpoint != nil || sizeMapping != nil else { return targeting }
         var merged = targeting ?? [:]
-        merged["au_bp"] = [fitBreakpoint]
+        if let fitBreakpoint { merged["au_bp"] = [fitBreakpoint] }
+        if let sizeMapping { merged["au_sm"] = [sizeMapping] }
         return merged
     }
 
@@ -652,8 +690,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
     /// `true`, so the caller must not load the current one.
     @MainActor
     private func fitFilterNeedsRebuild() -> Bool {
-        guard let plan = activePlan, plan.fitBreakpoint != nil,
-              let fitFilter = plan.remoteConfig.config.fitFilter,
+        guard let plan = activePlan, plan.fitWindowSize != nil,
+              Self.sizeAdjustmentActive(plan.remoteConfig),
               let container = plan.container, let rootViewController = plan.rootViewController,
               let original = AudienzzRemoteConfig.shared.remoteConfig(for: adConfigId) else { return false }
         // Measure again when the window changed (rotation, split view), or when the container now
@@ -667,11 +705,12 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         guard windowChanged || hostWidthChanged else { return false }
         let space = AUSizeFitFilter.space(container: container, rootViewController: rootViewController,
                                           ignoringWidth: slotSize.width)
-        let refiltered = Self.fitFiltered(original, settings: fitFilter, space: space)
-        guard refiltered.gamConfig.adSizes != plan.key.gamSizes
+        let (refiltered, rule) = Self.sizeAdjusted(original, space: space)
+        guard rule?.minWidthDp != plan.key.sizeMappingRule
+                || refiltered.gamConfig.adSizes != plan.key.gamSizes
                 || refiltered.prebidConfig.adSizes != plan.key.prebidSizes else { return false }
         AULogEvent.logDebug(
-            "[AURemoteConfigBannerView] \(adConfigId): fitting sizes changed for \(space) — rebuilding"
+            "[AURemoteConfigBannerView] \(adConfigId): size rule or fitting sizes changed for \(space) — rebuilding"
         )
         let generation = loadGeneration
         let requestedSize = plan.requestedSize
