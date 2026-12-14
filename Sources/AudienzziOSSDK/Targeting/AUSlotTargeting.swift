@@ -9,6 +9,10 @@ import PrebidMobile
 ///   config is applied;
 /// - publisher: `addSlotTargeting` and friends on the ad.
 ///
+/// A third layer holds the key-values the SDK computes for the slot (``sdkOwnedKeys``: `au_bp`,
+/// `au_sm`). Those names belong to the SDK alone: values under them from either layer above are
+/// never sent, so a report on them always means what the SDK measured.
+///
 /// Every auction sends the effective key-values to both ad servers:
 /// - GAM: added to the request between the global targeting and the SDK's own keys (see
 ///   ``AUAuctionTargeting``), so a slot key overrides a global key of the same name but never an
@@ -25,15 +29,22 @@ public final class AUSlotTargeting: NSObject {
 
     private var remote: [String: Set<String>] = [:]
     private var publisher: [String: Set<String>] = [:]
+    private var sdk: [String: Set<String>] = [:]
+
+    /// Keys only the SDK sets on a slot: `au_bp` (slot width, rounded down to 10) and `au_sm` (the
+    /// matched size-mapping rule). Dropped from the remote and publisher layers.
+    public static let sdkOwnedKeys: Set<String> = ["au_bp", "au_sm"]
 
     /// The key-values the next auction sends: both layers together, a key both set with the values
     /// of both (`position=wideboard_3` from the ad config and `position=top` from the publisher send
     /// `position=top,wideboard_3`).
     public var effective: [String: Set<String>] {
         remote.merging(publisher) { remote, publisher in remote.union(publisher) }
+            .filter { !Self.sdkOwnedKeys.contains($0.key) }
+            .merging(sdk) { _, sdk in sdk }
     }
 
-    public var isEmpty: Bool { remote.isEmpty && publisher.isEmpty }
+    public var isEmpty: Bool { effective.isEmpty }
 
     // MARK: - Publisher layer
 
@@ -95,6 +106,22 @@ public final class AUSlotTargeting: NSObject {
         remote = layer
     }
 
+    /// Replaces the SDK layer (see ``sdkOwnedKeys``); keys outside that set are ignored.
+    @nonobjc internal func setSdk(_ values: [String: String]) {
+        sdk = values.reduce(into: [:]) { layer, entry in
+            guard Self.sdkOwnedKeys.contains(entry.key), !entry.value.isEmpty else { return }
+            layer[entry.key] = [entry.value]
+        }
+    }
+
+    /// For bridges that work out `au_bp` / `au_sm` themselves (the Flutter plugin, which resolves the
+    /// ad config in Dart). Replaces the SDK layer; keys outside ``sdkOwnedKeys`` are ignored. Apps
+    /// do not call this.
+    @objc(setSdkKeyValues:)
+    public func setSdkKeyValues(_ values: [String: String]) {
+        setSdk(values)
+    }
+
     // MARK: - Per auction
 
     /// For the GAM request: values joined with ",", like the global targeting.
@@ -133,7 +160,8 @@ public final class AUSlotTargeting: NSObject {
     /// The global keyword string with this slot's keys replaced by the slot's values:
     /// `department=accueil` + `position=wideboard_3` → `department=accueil,position=wideboard_3`.
     /// A global entry without `=` is kept as it is. Slot keys and values are sorted so the string
-    /// is the same for the same key-values.
+    /// is the same for the same key-values. A global entry under an SDK-owned key
+    /// (``sdkOwnedKeys``) is dropped.
     @nonobjc internal static func mergedKeywords(global: String?, slot: [String: Set<String>]) -> String {
         let kept = (global ?? "")
             .split(separator: ",")
@@ -142,7 +170,7 @@ public final class AUSlotTargeting: NSObject {
             .filter { entry in
                 guard let separator = entry.firstIndex(of: "=") else { return true }
                 let key = entry[..<separator].trimmingCharacters(in: .whitespaces)
-                return slot[key] == nil
+                return slot[key] == nil && !sdkOwnedKeys.contains(key)
             }
         let added = slot.keys.sorted().flatMap { key in
             slot[key, default: []].sorted().map { "\(key)=\($0)" }

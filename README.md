@@ -122,6 +122,12 @@ With `gamConfig.includeFluid: true` in the ad config, the banner also requests G
 fluid ad spans the container's width and sets its own height, so give the container a width
 (e.g. leading and trailing constraints) and let its height follow the banner.
 
+The ad config can also pick the sizes by the space the slot has: `config.sizeMapping` (size lists
+per slot width and window height) and `config.fitFilter` (only sizes that fit the slot and the
+window). When no size is left, nothing is requested and the delegate gets
+`didFailToReceiveAdWithError` with code `AURemoteConfigBannerView.noFittingSizeErrorCode` (1001);
+collapse the slot then. See [docs/ad-sizes-per-slot.md](docs/ad-sizes-per-slot.md).
+
 For SwiftUI/custom routes sharing a controller, call `banner.setScreen(routeInstanceKey)` before
 loading and report that same key instead of the controller. Keep keys distinct for separate route
 instances. Destroy an owner when its placement is permanently removed; keep it alive through

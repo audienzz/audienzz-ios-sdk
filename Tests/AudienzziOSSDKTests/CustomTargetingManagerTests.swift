@@ -39,6 +39,21 @@ final class CustomTargetingManagerTests: XCTestCase {
         XCTAssertEqual(keys["au_sdk"], "ios-0.3.2")
     }
 
+    // MARK: - Size key-values (au_bp, au_sm)
+
+    func testSizeKeysTravelOnlyFromTheSlotsSDKLayer() {
+        let manager = CustomTargetingManager(sdkPlatform: "ios", sdkVersion: "0.3.2")
+        manager.addCustomTargeting(key: "au_bp", value: "9999")
+        let publisherRequest = AdManagerRequest()
+        publisherRequest.customTargeting = ["au_sm": "1"]
+        let off = manager.applyToGamRequest(request: publisherRequest).customTargeting as? [String: String]
+        XCTAssertNil(off?["au_bp"], "a global au_bp never travels")
+        XCTAssertNil(off?["au_sm"], "nor one on the publisher's request")
+        let on = manager.applyToGamRequest(request: AdManagerRequest(), slotTargeting: ["au_bp": "390"])
+            .customTargeting as? [String: String]
+        XCTAssertEqual(on?["au_bp"], "390")
+    }
+
     // MARK: - isIFAavailable
 
     private func manager(ifa: Bool?) -> CustomTargetingManager {

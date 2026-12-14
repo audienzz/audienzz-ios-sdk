@@ -49,6 +49,12 @@ public struct RemoteAdConfiguration: Codable {
         /// "back" for ``refreshOnReturnMinSeconds``: `0` means on screen. A non-negative number, else
         /// `nil`, and then the effective prefetch distance applies. Read leniently.
         public let refreshOnReturnDistancePt: Int?
+        /// Fit filter: keep only the sizes that fit the slot (see ``AUSizeFitFilter``). `nil` when
+        /// absent or malformed: all configured sizes are requested, as before. Read leniently.
+        public let fitFilter: FitFilter?
+        /// Size mapping: per-breakpoint GAM and Prebid size lists (see ``AUSizeMapping``), sorted by
+        /// `minWidthDp`, descending. `nil` when absent, empty or with no valid rule. Read leniently.
+        public let sizeMapping: [SizeMappingRule]?
 
         /// Explicit so the one backend key is used for decoding AND for the local cache, which
         /// re-encodes this struct. iOS alone read `prefetchDistancePt`, so a margin the backend
@@ -61,6 +67,8 @@ public struct RemoteAdConfiguration: Codable {
             case clearDistancePt = "clearDistanceDp"
             case refreshOnReturnMinSeconds
             case refreshOnReturnDistancePt = "refreshOnReturnDistanceDp"
+            case fitFilter
+            case sizeMapping
         }
 
         public init(from decoder: Decoder) throws {
@@ -85,6 +93,10 @@ public struct RemoteAdConfiguration: Codable {
             refreshOnReturnMinSeconds = Self.lenientNonNegative(container, .refreshOnReturnMinSeconds)
             refreshOnReturnDistancePt = Self.lenientNonNegative(container, .refreshOnReturnDistancePt)
                 .map { Int($0) }
+            fitFilter = (try? container.decodeIfPresent(FitFilter.self, forKey: .fitFilter)) ?? nil
+            let rules = ((try? container.decodeIfPresent([LenientRule].self, forKey: .sizeMapping)) ?? nil)?
+                .compactMap(\.rule)
+            sizeMapping = rules.flatMap { $0.isEmpty ? nil : AUSizeMapping.sorted($0) }
         }
 
         /// A finite, non-negative JSON number; anything else (absent, null, negative, a string, a
@@ -99,6 +111,107 @@ public struct RemoteAdConfiguration: Codable {
         }
     }
 
+    /// The backend sends this block only for a banner with the fit filter on; its presence is the
+    /// switch. A ratio outside its range (or not a number) is dropped, which turns that one check
+    /// off instead of failing the config.
+    public struct FitFilter: Codable, Equatable {
+        /// A size is kept only if its height is at most this share of the viewport height. (0, 1].
+        public let maxHeightRatio: Double?
+        /// Sizes narrower than this share of the slot width are dropped, as long as a wider one
+        /// remains. [0, 1).
+        public let minWidthRatio: Double?
+
+        public init(maxHeightRatio: Double?, minWidthRatio: Double?) {
+            self.maxHeightRatio = maxHeightRatio
+            self.minWidthRatio = minWidthRatio
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case maxHeightRatio, minWidthRatio
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let maxHeight = (try? container.decodeIfPresent(Double.self, forKey: .maxHeightRatio)) ?? nil
+            let minWidth = (try? container.decodeIfPresent(Double.self, forKey: .minWidthRatio)) ?? nil
+            maxHeightRatio = maxHeight.flatMap { $0 > 0 && $0 <= 1 ? $0 : nil }
+            minWidthRatio = minWidth.flatMap { $0 >= 0 && $0 < 1 ? $0 : nil }
+        }
+    }
+
+    /// One `config.sizeMapping` rule: from `minWidthDp` slot width (and, with `minHeightDp`, that
+    /// window height) on, these lists replace the top-level GAM and Prebid sizes. An empty list
+    /// means none of that kind for the request.
+    public struct SizeMappingRule: Codable, Equatable {
+        public let minWidthDp: Int
+        public let minHeightDp: Int?
+        public let googleAdSizes: [String]
+        public let prebidAdSizes: [String]
+
+        public init(minWidthDp: Int, minHeightDp: Int? = nil, googleAdSizes: [String], prebidAdSizes: [String]) {
+            self.minWidthDp = minWidthDp
+            self.minHeightDp = minHeightDp
+            self.googleAdSizes = googleAdSizes
+            self.prebidAdSizes = prebidAdSizes
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case minWidthDp, minHeightDp, googleAdSizes, prebidAdSizes
+        }
+
+        /// Throws for a malformed rule (a non-integer or negative `minWidthDp`, a `minHeightDp`
+        /// that is present but not a positive integer, or no valid size in either list); an
+        /// unparsable size inside a list is dropped.
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let minWidth = try container.decode(Int.self, forKey: .minWidthDp)
+            guard minWidth >= 0 else {
+                throw DecodingError.dataCorruptedError(forKey: .minWidthDp, in: container,
+                                                       debugDescription: "negative minWidthDp")
+            }
+            var minHeight: Int?
+            if container.contains(.minHeightDp), try !container.decodeNil(forKey: .minHeightDp) {
+                let value = try container.decode(Int.self, forKey: .minHeightDp)
+                guard value > 0 else {
+                    throw DecodingError.dataCorruptedError(forKey: .minHeightDp, in: container,
+                                                           debugDescription: "minHeightDp must be > 0")
+                }
+                minHeight = value
+            }
+            let google = Self.validSizes(container, .googleAdSizes)
+            let prebid = Self.validSizes(container, .prebidAdSizes)
+            guard !google.isEmpty || !prebid.isEmpty else {
+                throw DecodingError.dataCorruptedError(forKey: .googleAdSizes, in: container,
+                                                       debugDescription: "no valid size")
+            }
+            minWidthDp = minWidth
+            minHeightDp = minHeight
+            googleAdSizes = google
+            prebidAdSizes = prebid
+        }
+
+        /// The `"WxH"` strings with both numbers positive integers; anything else is dropped.
+        private static func validSizes(_ container: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> [String] {
+            let raw = ((try? container.decodeIfPresent([LenientString].self, forKey: key)) ?? nil) ?? []
+            return raw.compactMap(\.value).filter { string in
+                let parts = string.split(separator: "x", omittingEmptySubsequences: false)
+                guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]) else { return false }
+                return w > 0 && h > 0
+            }
+        }
+    }
+
+    /// Decodes one array element without failing the array.
+    private struct LenientRule: Decodable {
+        let rule: SizeMappingRule?
+        init(from decoder: Decoder) throws { rule = try? SizeMappingRule(from: decoder) }
+    }
+
+    private struct LenientString: Decodable {
+        let value: String?
+        init(from decoder: Decoder) throws { value = try? decoder.singleValueContainer().decode(String.self) }
+    }
+
     public enum WidthStrategy: String, Codable {
         case fullWidth = "FULL_WIDTH"
         case custom = "CUSTOM"
@@ -106,7 +219,8 @@ public struct RemoteAdConfiguration: Codable {
 
     public struct GamConfig: Codable {
         public let adUnitPath: String
-        public let adSizes: [String]
+        /// `internal(set)` so the banner can request a fit-filtered copy (``AUSizeFitFilter``).
+        public internal(set) var adSizes: [String]
         public let adaptiveBannerConfig: AdaptiveBannerConfig?
         /// Also ask GAM for the fluid size, next to ``adSizes``: full slot width, height set by the
         /// creative (e.g. a fluid GAM native style). Prebid is unaffected and keeps bidding on
@@ -142,7 +256,8 @@ public struct RemoteAdConfiguration: Codable {
 
     public struct PrebidConfig: Codable {
         public let placementId: String
-        public let adSizes: [String]
+        /// `internal(set)` so the banner can request a fit-filtered copy (``AUSizeFitFilter``).
+        public internal(set) var adSizes: [String]
         /// Interstitials: the media formats the bid request asks for — `banner`, `video` or
         /// `bannerAndVideo`. The raw backend value; `AUInterstitialCapabilities` validates it.
         /// `nil` when absent or not a string.
@@ -221,8 +336,8 @@ public struct RemoteAdConfiguration: Codable {
 
     public let id: String
     public let config: Config
-    public let gamConfig: GamConfig
-    public let prebidConfig: PrebidConfig
+    public internal(set) var gamConfig: GamConfig
+    public internal(set) var prebidConfig: PrebidConfig
     /// Read leniently: a malformed block must not drop the whole ad config.
     public let anchorConfig: AnchorConfig?
     /// Key-values for this placement, e.g. `{"position": "wideboard_3"}` or
