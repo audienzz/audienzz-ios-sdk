@@ -170,16 +170,17 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         let key: LoadKey
         /// What the caller passed to `load`, so a fit-filter change can load again the same way.
         let requestedSize: CGSize?
-        /// The `au_bp` value, `nil` with the fit filter and the size mapping off.
-        let fitBreakpoint: String?
+        /// The `au_bp` value, `nil` with the fit filter and the size mapping off. Updated when the
+        /// slot is measured again with an unchanged size set (see ``fitFilterNeedsRebuild(request:)``).
+        var fitBreakpoint: String?
         /// The `au_sm` value: `minWidthDp` of the matched size-mapping rule, `nil` when none matched.
         let sizeMappingValue: String?
         /// The window size the sizes were fitted to. Only a change of it (rotation, split view)
         /// triggers a re-check: after the first ad, a container without a host-set width takes the
         /// creative's width, which must not be read as a narrower slot.
-        let fitWindowSize: CGSize?
+        var fitWindowSize: CGSize?
         /// The slot width the sizes were fitted to.
-        let fitWidth: CGFloat?
+        var fitWidth: CGFloat?
     }
     private var activePlan: BuildPlan?
     /// Whether the current no-fit state was already reported (see ``reportNoFittingSize``).
@@ -506,7 +507,7 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
             guard let self, self.loadGeneration == generation else { return }
             // Rotation, split view or a resized container can change which sizes fit. Checked before
             // every Google load (refreshes included); a different size set is built anew instead.
-            if self.fitFilterNeedsRebuild() {
+            if self.fitFilterNeedsRebuild(request: gamRequest as? AdManagerRequest) {
                 return
             }
             guard let request = gamRequest as? Request else {
@@ -752,9 +753,11 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
 
     /// Whether the slot's space now calls for another size set than the current banner was built
     /// with. If so, loads again on the next main-loop turn (which retires this banner) and returns
-    /// `true`, so the caller must not load the current one.
+    /// `true`, so the caller must not load the current one. If the sizes stay the same but the slot
+    /// measures differently (it is laid out now, narrower than the window it was first fitted to),
+    /// `au_bp` follows the new width: on `request`, which is about to go out, and on every later one.
     @MainActor
-    private func fitFilterNeedsRebuild() -> Bool {
+    private func fitFilterNeedsRebuild(request: AdManagerRequest? = nil) -> Bool {
         guard let plan = activePlan, plan.fitWindowSize != nil,
               Self.sizeAdjustmentActive(plan.remoteConfig),
               let container = plan.container, let rootViewController = plan.rootViewController,
@@ -773,7 +776,10 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         let (refiltered, rule) = Self.sizeAdjusted(original, space: space)
         guard rule?.minWidthDp != plan.key.sizeMappingRule
                 || refiltered.gamConfig.adSizes != plan.key.gamSizes
-                || refiltered.prebidConfig.adSizes != plan.key.prebidSizes else { return false }
+                || refiltered.prebidConfig.adSizes != plan.key.prebidSizes else {
+            remeasured(space: space, container: container, rootViewController: rootViewController, request: request)
+            return false
+        }
         AULogEvent.logDebug(
             "[AURemoteConfigBannerView] \(adConfigId): size rule or fitting sizes changed for \(space) — rebuilding"
         )
@@ -789,6 +795,28 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
             self.load(in: container, size: requestedSize, rootViewController: rootViewController, delegate: delegate)
         }
         return true
+    }
+
+    /// The slot was measured again and still gets the same sizes: keep the new measurement, so it
+    /// is not taken again before every request, and send `au_bp` for the width it has now.
+    @MainActor
+    private func remeasured(space: AUSizeFitFilter.Space, container: UIView,
+                            rootViewController: UIViewController, request: AdManagerRequest?) {
+        guard var plan = activePlan else { return }
+        plan.fitWindowSize = AUSizeFitFilter.windowSize(container: container, rootViewController: rootViewController)
+        plan.fitWidth = space.width
+        let breakpoint = space.width > 0 ? AUSizeFitFilter.breakpointValue(for: space) : nil
+        let changed = breakpoint != plan.fitBreakpoint
+        plan.fitBreakpoint = breakpoint
+        activePlan = plan
+        guard changed else { return }
+        slotTargeting.setSdk(Self.sizeKeyValues(fitBreakpoint: breakpoint, sizeMapping: plan.sizeMappingValue))
+        if let request {
+            var targeting = request.customTargeting ?? [:]
+            targeting["au_bp"] = breakpoint
+            request.customTargeting = targeting
+        }
+        AULogEvent.logDebug("[AURemoteConfigBannerView] \(adConfigId): slot measured \(space.width) wide — au_bp=\(breakpoint ?? "none")")
     }
 
     /// The sizes the GAM request sends (`sz`). `validAdSizes` is the whole list: Google does not add

@@ -364,6 +364,49 @@ final class SizeFitFilterTests: AudienzzLifecycleTestCase {
         XCTAssertEqual(owner.slotTargeting.effective["au_bp"], ["780"])
     }
 
+    /// Found on the iPhone demo: the slot is laid out narrower than the window it was first fitted to,
+    /// but the same sizes fit. No rebuild, yet `au_bp` follows the laid-out width, on the request that
+    /// is about to go out as well as on later ones.
+    func testASlotLaidOutNarrowerWithTheSameSizesUpdatesTheBreakpoint() throws {
+        AudienzzRemoteConfig.shared.setAdUnitConfigsForTesting([try JSONDecoder().decode(
+            RemoteAdConfiguration.self, from: Data("""
+            {"id":"fit", "config":{"adType":"banner","lazyLoad":true,
+             "fitFilter":{"maxHeightRatio":0.35,"minWidthRatio":0.5}},
+             "gamConfig":{"adUnitPath":"/test/fit","adSizes":["320x50","300x250"]},
+             "prebidConfig":{"placementId":"p","adSizes":["320x50","300x250"]}}
+            """.utf8))])
+        host = UIViewController()
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.isHidden = false
+        container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        host.view.addSubview(container)
+        NSLayoutConstraint.activate([
+            container.leadingAnchor.constraint(equalTo: host.view.leadingAnchor, constant: 16),
+            container.trailingAnchor.constraint(equalTo: host.view.trailingAnchor, constant: -16),
+            container.topAnchor.constraint(equalTo: host.view.topAnchor, constant: 100),
+        ])
+        Audienzz.shared.pageImpression(host)
+        owner = AURemoteConfigBannerView(adConfigId: "fit")
+        var sentRequest: Request?
+        let requested = expectation(description: "the request reaches Google")
+        owner.loadGoogle = { [unowned self] view, request in
+            google = view; sentRequest = request; requested.fulfill()
+        }
+        owner.load(in: container, rootViewController: host)  // not laid out yet: the 402 window
+        let first = try XCTUnwrap(banner)
+        XCTAssertEqual(owner.slotTargeting.effective["au_bp"], ["400"], "fitted to the window")
+        host.view.layoutIfNeeded()  // the slot is 370 wide
+        first.refreshVisibilityNow()
+        wait(for: [requested], timeout: 5)
+        XCTAssertTrue(first === banner, "the same sizes fit: no rebuild")
+        XCTAssertEqual(try requestedGamSizes(), ["320x50", "300x250"])
+        XCTAssertEqual(owner.slotTargeting.effective["au_bp"], ["370"])
+        XCTAssertEqual((sentRequest as? AdManagerRequest)?.customTargeting?["au_bp"] as? String, "370",
+                       "the request already going out carries the laid-out width")
+    }
+
     func testTheSameSpaceIsCoalesced() throws {
         try loadSlot(fitFilter: #"{"maxHeightRatio":0.35,"minWidthRatio":0.5}"#, width: 393, height: 852)
         let first = try XCTUnwrap(banner)
