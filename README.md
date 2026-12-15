@@ -7,6 +7,8 @@ Audienzz iOS SDK
 
 ## What's new in 0.4.9
 
+- **CocoaPods: install from the GitHub tag.** CocoaPods trunk is read-only, so 0.4.9 is not on
+  trunk; use `pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.9'`. Swift Package Manager is unchanged. See [Install](#1-install).
 - **Anchor banners (`AUAnchoredBannerView`).** A remote-config banner docked to the bottom or top of
   the screen, with an optional collapse or close tab, close duration, show triggers (after scrolling
   or after some seconds), a frequency cap for Google's collapsible overlay, and an inline mode for a
@@ -39,7 +41,15 @@ Google Mobile Ads **app ID**. GAM ad-unit paths and Prebid placement IDs come fr
 
 This guide targets iOS SDK **0.4.9**, with a minimum deployment target of **iOS 15.0**.
 Swift Package Manager: add `https://github.com/audienzz/audienzz-ios-sdk.git` and select `0.4.9`.
-CocoaPods: `pod 'AudienzziOSSDK', '~> 0.4.9'`.
+
+CocoaPods: trunk became read-only on 2026-12-02 and accepts no new versions, so 0.4.9 and later are
+not on trunk. Install the pod from its GitHub tag instead, in your app target in the `Podfile`:
+
+```ruby
+pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.9'
+```
+
+Change the tag when you update. Versions up to 0.4.8 are still on trunk.
 
 Add your GAM/AdMob app ID to `Info.plist` under `GADApplicationIdentifier`.
 In GAM, leave each banner ad unit's **refresh rate unset**; Audienzz owns refresh.
