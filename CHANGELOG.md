@@ -29,7 +29,8 @@
   - While nothing fits, the slot is watched: once it is resized and a size fits, the banner is built
     and loads without another call from the app.
   - New SDK-owned key-values `au_bp` (slot width, rounded down to 10) and `au_sm` (matched rule).
-    They need to be created in GAM.
+    They need to be created in GAM. A slot loaded before its host lays it out is measured again at
+    its request: `au_bp` then carries the laid-out width, also when the same sizes still fit.
   - Off unless the ad config has the blocks. See `docs/ad-sizes-per-slot.md`.
 - **Inline adaptive banners request their adaptive size.** With `adaptiveBannerConfig.enabled`,
   the SDK built the inline adaptive size but sent GAM only the config's fixed sizes: Google takes
