@@ -5,14 +5,22 @@
 Audienzz iOS SDK
 ========
 
-## What's new in 0.4.8
+## What's new in 0.4.9
 
-- **Smoother scrolling with several banners.** Each banner checks whether it is on screen once per
-  scroll frame instead of twice. Visibility is still re-checked when a scroll view is moved through
-  its bounds, resized, or scrolled from inside a visibility callback.
-- **`AURemoteConfigBannerView.hostSizesContainer`** (default `false`): set it when your host sizes
-  the ad container itself from `onAdSizeChanged` (the React Native bridge does); the SDK then
-  constrains only the banner inside the container.
+- **Anchor banners (`AUAnchoredBannerView`).** A remote-config banner docked to the bottom or top of
+  the screen, with an optional collapse or close tab, close duration, show triggers (after scrolling
+  or after some seconds), a frequency cap for Google's collapsible overlay, and an inline mode for a
+  container the app places itself. Nothing shows until the first ad.
+- **Per-slot key-values.** `addSlotTargeting(key:value:)` and friends on remote banners (and the
+  anchor), sent to GAM and to Prebid. The ad config's `targeting` and the app's values add up.
+- **Ad sizes per slot:** `config.sizeMapping` and `config.fitFilter` pick the sizes that fit the
+  slot (re-checked before every request, e.g. after rotation). New SDK keys `au_bp` / `au_sm`.
+- **Slot clearing and refresh on return:** `config.clearDistanceDp`,
+  `config.refreshOnReturnMinSeconds`, `config.refreshOnReturnDistanceDp`.
+- **Interstitials request banner only by default.** `prebidConfig.format` still selects video.
+- **Own campaigns can win in GAM:** zero-price own creatives get `au_mediationExcl=1`.
+- **Collapsible banners** (`collapsiblePlacement`) and Google's large anchored size for
+  `adaptiveBannerConfig.type = ANCHORED`; inline adaptive banners now send their adaptive size.
 
 All new ad config fields are optional; without them the defaults apply. Full list:
 [CHANGELOG](CHANGELOG.md).
@@ -29,9 +37,9 @@ Google Mobile Ads **app ID**. GAM ad-unit paths and Prebid placement IDs come fr
 
 ### 1. Install
 
-This guide targets iOS SDK **0.4.8**, with a minimum deployment target of **iOS 15.0**.
-Swift Package Manager: add `https://github.com/audienzz/audienzz-ios-sdk.git` and select `0.4.8`.
-CocoaPods: `pod 'AudienzziOSSDK', '~> 0.4.8'`.
+This guide targets iOS SDK **0.4.9**, with a minimum deployment target of **iOS 15.0**.
+Swift Package Manager: add `https://github.com/audienzz/audienzz-ios-sdk.git` and select `0.4.9`.
+CocoaPods: `pod 'AudienzziOSSDK', '~> 0.4.9'`.
 
 Add your GAM/AdMob app ID to `Info.plist` under `GADApplicationIdentifier`.
 In GAM, leave each banner ad unit's **refresh rate unset**; Audienzz owns refresh.

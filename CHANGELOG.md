@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.9
 
 - **Anchor: hidden until the first ad, and inline mode.** `AUAnchoredBannerView` no longer shows
   its bar, tab or safe-area inset before the first ad arrives: the slot is reserved but
