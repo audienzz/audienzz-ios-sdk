@@ -69,7 +69,14 @@ extension AUInterstitialView {
                 adId: AUBannerView.keyword("hb_adid", in: rawTargeting),
                 creativeId: AUBannerView.creativeIdKeyword(in: rawTargeting)
             )
-            self.onLoadRequest?(gamRequest)
+            // A zero-price own campaign gets au_mediationExcl=1 so GAM can serve it above AdX, as for
+            // banners. Its creative id is read from the Prebid cache, so this can wait up to
+            // AUOwnCampaigns.lookupTimeout; every other auction continues synchronously.
+            AUOwnCampaigns.shared.resolve(targeting: rawTargeting) { [weak self] ownCampaign in
+                guard let self, self.adUnit != nil, self.fullscreenDemand.isCurrent(generation) else { return }
+                AUOwnCampaigns.apply(ownCampaign, to: gamRequest)
+                self.onLoadRequest?(gamRequest)
+            }
         }
     }
 

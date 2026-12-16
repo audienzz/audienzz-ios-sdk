@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Own campaigns can win in GAM on interstitials too (`au_mediationExcl=1`).** A zero-price Xandr win
+  whose creative is on the mediation-excluded list now tags the GAM request of `AUInterstitialView`
+  and `AURemoteConfigInterstitial`, as it already did for banners (creative id from the Prebid cache,
+  at most 1 s; every other request has the key cleared). Needs a sponsorship line item on the
+  interstitial ad units targeting `au_mediationExcl=1`. Rewarded ads are unchanged.
+
 ## 0.4.9
 
 - **Anchor: hidden until the first ad, and inline mode.** `AUAnchoredBannerView` no longer shows

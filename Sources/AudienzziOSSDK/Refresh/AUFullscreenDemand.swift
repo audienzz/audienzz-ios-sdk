@@ -20,6 +20,12 @@ internal final class AUFullscreenDemand {
         return true
     }
 
+    /// True while `token` is the latest finished request and the owner is not destroyed: a handoff
+    /// that completes after `finish` (an own-campaign cache lookup) is still wanted.
+    func isCurrent(_ token: Int) -> Bool {
+        !destroyed && !inFlight && token == generation
+    }
+
     func destroy() {
         destroyed = true
         inFlight = false

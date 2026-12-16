@@ -340,10 +340,20 @@ public class AURemoteConfigInterstitial: NSObject, FullScreenContentDelegate, AU
             self.recordAnalytics(won ? .bidWon : .noBid,
                 resultCode: won ? nil : (result == .prebidDemandFetchSuccess ? "NO_BIDS" : code),
                 elapsed: elapsed, bidder: won ? bidder : nil)
-            if let loadOverride = self.loadOverride { loadOverride(receive); return }
-            AdManagerInterstitialAd.load(with: config.adUnitPath, request: request) { ad, error in
-                if let ad { receive(.success(AUGoogleInterstitial(ad))) }
-                else { receive(.failure(error ?? AURemoteConfigInterstitialError.notReady)) }
+            // A zero-price own campaign gets au_mediationExcl=1 so GAM can serve it above AdX, as for
+            // banners. Its creative id is read from the Prebid cache, so this can wait up to
+            // AUOwnCampaigns.lookupTimeout; every other auction continues synchronously.
+            AUOwnCampaigns.shared.resolve(targeting: request.customTargeting ?? [:]) { [weak self] ownCampaign in
+                guard let self else {
+                    receive(.failure(AURemoteConfigInterstitialError.deallocated)); return
+                }
+                guard self.loading, self.generation == token else { return }
+                AUOwnCampaigns.apply(ownCampaign, to: request)
+                if let loadOverride = self.loadOverride { loadOverride(receive); return }
+                AdManagerInterstitialAd.load(with: config.adUnitPath, request: request) { ad, error in
+                    if let ad { receive(.success(AUGoogleInterstitial(ad))) }
+                    else { receive(.failure(error ?? AURemoteConfigInterstitialError.notReady)) }
+                }
             }
         }
     }
