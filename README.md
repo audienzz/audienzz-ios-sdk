@@ -5,6 +5,15 @@
 Audienzz iOS SDK
 ========
 
+## What's new in 0.4.10
+
+- **Own campaigns can win in GAM on interstitials too.** A zero-price own creative that wins
+  Prebid now adds `au_mediationExcl=1` to the GAM request of `AUInterstitialView` and
+  `AURemoteConfigInterstitial`, as for banners since 0.4.9. Needs a sponsorship line item on the
+  interstitial ad units targeting `au_mediationExcl=1`. See `docs/ad-request-targeting.md`.
+- **CocoaPods:** `pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.10'`
+  (trunk is read-only). Swift Package Manager: select `0.4.10`.
+
 ## What's new in 0.4.9
 
 - **CocoaPods: install from the GitHub tag.** CocoaPods trunk is read-only, so 0.4.9 is not on
@@ -39,14 +48,14 @@ Google Mobile Ads **app ID**. GAM ad-unit paths and Prebid placement IDs come fr
 
 ### 1. Install
 
-This guide targets iOS SDK **0.4.9**, with a minimum deployment target of **iOS 15.0**.
-Swift Package Manager: add `https://github.com/audienzz/audienzz-ios-sdk.git` and select `0.4.9`.
+This guide targets iOS SDK **0.4.10**, with a minimum deployment target of **iOS 15.0**.
+Swift Package Manager: add `https://github.com/audienzz/audienzz-ios-sdk.git` and select `0.4.10`.
 
 CocoaPods: trunk became read-only on 2026-12-02 and accepts no new versions, so 0.4.9 and later are
 not on trunk. Install the pod from its GitHub tag instead, in your app target in the `Podfile`:
 
 ```ruby
-pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.9'
+pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.10'
 ```
 
 Change the tag when you update. Versions up to 0.4.8 are still on trunk.

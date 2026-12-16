@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.10
 
 - **Own campaigns can win in GAM on interstitials too (`au_mediationExcl=1`).** A zero-price Xandr win
   whose creative is on the mediation-excluded list now tags the GAM request of `AUInterstitialView`
