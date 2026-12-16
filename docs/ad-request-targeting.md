@@ -90,8 +90,10 @@ Universal Creative) then serves it above AdX. All `hb_*` keys are left as Prebid
   Xandr win and is bounded at 1 s; on timeout or error the request goes to GAM without the key.
 - Like `au_sdk`, the key is the SDK's: a publisher value is removed, and every request without an
   own-campaign win has it cleared.
-- Banners only (`AUBannerView` and everything built on it). Interstitials and rewarded ads do not
-  send it.
+- Banners (`AUBannerView` and everything built on it) and interstitials (`AUInterstitialView`,
+  `AURemoteConfigInterstitial`). An interstitial's GAM request waits for the same bounded lookup.
+  Rewarded ads do not send it. Interstitials need their own sponsorship line item in GAM, on the
+  interstitial ad units, with interstitial `hb_size` creative targeting.
 
 ## `au_bp` and `au_sm` (sizes per slot)
 
