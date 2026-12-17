@@ -1,24 +1,26 @@
 import Foundation
 import GoogleMobileAds
 
-/// Publisher self-bookings and other "own" campaigns (Xandr line items with priority >= 17 or
-/// roadblocks) bid at a price of zero, so Prebid sends `hb_pb=0.00` and the 0.00 Prebid line item in
-/// GAM loses to AdX: the campaign wins Xandr but never shows.
+/// Own campaigns (publisher self-bookings and other Xandr line items with priority >= 17, or
+/// roadblocks) have to serve even when GAM would not pick them: a zero-price one sends `hb_pb=0.00`
+/// and loses to AdX, and a priced one can still fall below the GAM floor.
 ///
 /// On web, htag removes these creatives from mediation via the same list. The SDK instead marks the
-/// GAM request with `au_mediationExcl=1` when such a creative wins, so a sponsorship line item in GAM
-/// targeting that key serves the Prebid creative above AdX. All `hb_*` keys stay as they are.
+/// GAM request with `au_mediationExcl=1` when such a creative wins Xandr, whatever its price, so a
+/// sponsorship line item in GAM targeting that key serves the Prebid creative above AdX and the
+/// floors. All `hb_*` keys stay as they are.
 ///
 /// The list is global (not per publisher): ws-appnexus-proxy serves it as a JSON array of Xandr
 /// creative ids and rebuilds it every 30 minutes. It is kept in memory and in `UserDefaults` and
 /// refreshed in the background; a missing or stale list only means the key is not sent, which is
 /// exactly the behaviour before this existed.
 ///
-/// Stock Prebid iOS does not expose the winning bid's creative id on the original API, so it is read
-/// from the bid's Prebid cache entry (`{"adm": …, "crid": …}`), the same entry the Prebid Universal
-/// Creative later renders from. That costs one request, so it is made only for a zero-price Xandr
-/// win (the only case that needs the key) and bounded by `lookupTimeout`; on any failure the GAM
-/// request goes out without the key.
+/// Stock Prebid iOS does not expose the winning bid's creative id on the original API. The SDK reads
+/// it from the raw Prebid Server response (`AUBidResponseCreatives`, fed by Prebid's event
+/// delegate), matched by `hb_cache_id`; that usually takes milliseconds. Only when the response has
+/// not arrived within `responseWait` is it read from the bid's Prebid cache entry
+/// (`{"adm": …, "crid": …}`), the same entry the Prebid Universal Creative later renders from. Both
+/// together are bounded by `lookupTimeout`; on any failure the GAM request goes out without the key.
 final class AUOwnCampaigns {
     static let shared = AUOwnCampaigns()
 
@@ -30,7 +32,6 @@ final class AUOwnCampaigns {
     static let retryInterval: TimeInterval = 5 * 60
 
     private static let xandrBidder = "appnexus"
-    private static let zeroPriceBucket = "0.00"
     private static let idsDefaultsKey = "com.audienzz.ownCampaigns.ids"
     private static let fetchedAtDefaultsKey = "com.audienzz.ownCampaigns.fetchedAt"
 
@@ -38,6 +39,12 @@ final class AUOwnCampaigns {
     /// from the Prebid Server host, so the first lookup pays a TLS handshake (~0.4 s measured to a
     /// non-local Xandr data centre); later ones reuse URLSession's connection.
     var lookupTimeout: TimeInterval = 1.0
+    /// How long a Xandr win waits for its Prebid Server response before falling back to the cache
+    /// request. Prebid hands the response over right after the auction completes, on a background
+    /// queue, so it normally arrives within a few milliseconds of the completion.
+    var responseWait: TimeInterval = 0.2
+    /// Creative ids from the raw Prebid Server responses. Replaced in tests.
+    var creatives = AUBidResponseCreatives.shared
 
     /// Fetches the list body; `nil` on failure. Replaced in tests.
     var fetchList: (@escaping (Data?) -> Void) -> Void
@@ -144,31 +151,41 @@ final class AUOwnCampaigns {
 
     // MARK: - Auction
 
-    /// The Prebid cache URL of a zero-price Xandr win, or nil when the win cannot be an own campaign
-    /// that needs the key (so no lookup is made).
-    func cacheLookupURL(targeting: [AnyHashable: Any]) -> URL? {
+    /// What a Xandr win needs for the creative-id lookup, or nil when the win cannot be an own
+    /// campaign (another bidder, no list yet, no cache id), so no lookup is made.
+    struct Lookup {
+        let cacheId: String
+        let cacheURL: URL?
+    }
+
+    func lookup(targeting: [AnyHashable: Any]) -> Lookup? {
         func kw(_ key: String) -> String? { AUBannerView.keyword(key, in: targeting) }
         guard kw("hb_bidder")?.lowercased() == Self.xandrBidder,
-              kw("hb_pb") == Self.zeroPriceBucket,
               !isEmpty,
-              let host = kw("hb_cache_host"), !host.isEmpty,
-              let path = kw("hb_cache_path"),
               let id = kw("hb_cache_id"), !id.isEmpty else { return nil }
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = host
-        components.path = path.hasPrefix("/") ? path : "/" + path
-        components.queryItems = [URLQueryItem(name: "uuid", value: id)]
-        return components.url
+        var url: URL?
+        if let host = kw("hb_cache_host"), !host.isEmpty, let path = kw("hb_cache_path") {
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = host
+            components.path = path.hasPrefix("/") ? path : "/" + path
+            components.queryItems = [URLQueryItem(name: "uuid", value: id)]
+            url = components.url
+        }
+        return Lookup(cacheId: id, cacheURL: url)
     }
 
     /// Decides whether this auction's winner is an own campaign. Calls `completion` on the main
-    /// queue: synchronously when no lookup is needed, otherwise after the cache entry arrives or
-    /// `lookupTimeout` passes, whichever is first.
+    /// queue: synchronously when no lookup is needed or the creative id is already known, otherwise
+    /// once it arrives or `lookupTimeout` passes, whichever is first.
     func resolve(targeting: [AnyHashable: Any], completion: @escaping (Bool) -> Void) {
         refreshIfStale()
-        guard let url = cacheLookupURL(targeting: targeting) else {
+        guard let lookup = lookup(targeting: targeting) else {
             completion(false)
+            return
+        }
+        if let crid = creatives.creativeId(forCacheId: lookup.cacheId) {
+            completion(decide(crid))
             return
         }
         var finished = false
@@ -179,17 +196,29 @@ final class AUOwnCampaigns {
             completion(result)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + lookupTimeout) {
-            if !finished { AULogEvent.logDebug("[AUOwnCampaigns] cache lookup timed out") }
+            if !finished { AULogEvent.logDebug("[AUOwnCampaigns] creative id lookup timed out") }
             finish(false)
         }
-        fetchCacheEntry(url) { [weak self] data in
-            let crid = data.flatMap(Self.creativeId(fromCacheEntry:))
-            let own = crid.map { self?.contains($0) ?? false } ?? false
-            DispatchQueue.main.async {
-                if own { AULogEvent.logDebug("[AUOwnCampaigns] own campaign won (creative \(crid ?? "")): \(Self.key)=\(Self.value)") }
-                finish(own)
+        creatives.waitForCreativeId(cacheId: lookup.cacheId, timeout: responseWait) { [weak self] crid in
+            guard let self, !finished else { return }
+            if let crid {
+                finish(self.decide(crid))
+                return
+            }
+            guard let url = lookup.cacheURL else { finish(false); return }
+            self.fetchCacheEntry(url) { [weak self] data in
+                let crid = data.flatMap(Self.creativeId(fromCacheEntry:))
+                DispatchQueue.main.async {
+                    finish(crid.map { self?.decide($0) ?? false } ?? false)
+                }
             }
         }
+    }
+
+    private func decide(_ crid: String) -> Bool {
+        let own = contains(crid)
+        if own { AULogEvent.logDebug("[AUOwnCampaigns] own campaign won (creative \(crid)): \(Self.key)=\(Self.value)") }
+        return own
     }
 
     /// `crid` of a Prebid cache entry (`{"adm": …, "crid": …}`).
