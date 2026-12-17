@@ -272,6 +272,17 @@ final class OwnCampaignTargetingTests: AudienzzLifecycleTestCase {
                        ["https://zne2-ib.adnxs.com/prebid/cache?uuid=8024-5590"])
     }
 
+    func testPublisherConfigTurnsTheKeyOffOnInterstitials() {
+        Audienzz.shared.applyBackendMediationExclConfig(enabled: false)
+        let view = interstitialRequest(prebid: Self.xandrTargeting(pb: "2.55"), publisher: ["au_mediationExcl": "1"])
+        XCTAssertNotNil(view, "the request must still reach GAM")
+        XCTAssertNil(view?.customTargeting?["au_mediationExcl"])
+        let remote = remoteInterstitialRequest(prebid: Self.xandrTargeting(pb: "2.55"))
+        XCTAssertNotNil(remote, "the request must still reach GAM")
+        XCTAssertNil(remote?.customTargeting?["au_mediationExcl"])
+        XCTAssertTrue(cacheRequests.isEmpty, "off: no creative id lookup")
+    }
+
     func testRemoteInterstitialNonXandrWinIsNotTaggedAndSkipsTheLookup() {
         let sent = remoteInterstitialRequest(prebid: Self.xandrTargeting(pb: "1.20", bidder: "rubicon"))
         XCTAssertNotNil(sent, "the GAM load must start")
