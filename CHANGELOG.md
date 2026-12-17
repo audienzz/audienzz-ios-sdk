@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.11
 
 - **Own campaigns are tagged whatever their price (`au_mediationExcl=1`).** The key used to be set
   only for a zero-price win (`hb_pb=0.00`), so a priced own campaign still had to beat the GAM floor
