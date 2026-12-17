@@ -147,6 +147,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         let hostSizesContainer: Bool
         /// Clear distance and refresh on return, as resolved.
         let slotDistance: SlotDistanceSettings?
+        let scrollAwareLoading: Bool
+        let scrollMinDwellMillis: Int
         /// The sizes requested after the fit filter. A container that rotates or resizes into
         /// another size set is a new load; a width change that keeps the sizes is not.
         let gamSizes: [String]
@@ -364,6 +366,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
             includeFluid: includeFluid,
             hostSizesContainer: self.hostSizesContainer,
             slotDistance: resolvedSlotDistanceSettings(for: remoteConfig, log: true),
+            scrollAwareLoading: resolvedScrollAwareLoading(for: remoteConfig),
+            scrollMinDwellMillis: resolvedScrollMinDwellMillis(for: remoteConfig),
             gamSizes: remoteConfig.gamConfig.adSizes,
             prebidSizes: remoteConfig.prebidConfig.adSizes,
             sizeMappingRule: matchedRule?.minWidthDp
@@ -475,6 +479,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         bannerView.adUnitConfiguration.setAutoRefreshMillis(time: configuredRefreshMs)
         bannerView.smartRefresh = true
         bannerView.prefetchMarginPoints = resolvedPrefetchMarginPoints(for: remoteConfig)
+        bannerView.scrollAwareLoading = resolvedScrollAwareLoading(for: remoteConfig)
+        bannerView.scrollMinDwellMillis = resolvedScrollMinDwellMillis(for: remoteConfig)
 
         bannerView.continuesSlot = continuesSlot
         installSlotDistance(plan.key.slotDistance, on: bannerView, generation: generation)
@@ -992,6 +998,20 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         retireCurrentBanner(reason: "cleared")
         build(plan, continuesSlot: true)
     }
+
+    /// Resolved scroll-aware loading: the ad config, then ``defaultScrollAwareLoading``. Backend only.
+    internal func resolvedScrollAwareLoading(for remoteConfig: RemoteAdConfiguration) -> Bool {
+        remoteConfig.config.scrollAwareLoading ?? Self.defaultScrollAwareLoading
+    }
+
+    /// Resolved minimum dwell (ms): the ad config's `scrollMinDwellMs` if positive, then 1000.
+    internal func resolvedScrollMinDwellMillis(for remoteConfig: RemoteAdConfiguration) -> Int {
+        if let ms = remoteConfig.config.scrollMinDwellMs, ms > 0 { return ms }
+        return AUScrollMotionPolicy.defaultMinDwellMillis
+    }
+
+    /// Off until enabled per ad config, so it can be compared against today's loading first.
+    internal static let defaultScrollAwareLoading = false
 
     /// Remote-config banners defer their auction until the slot approaches the viewport unless the
     /// ad config asks otherwise.
