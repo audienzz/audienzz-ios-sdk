@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Own campaigns are tagged whatever their price (`au_mediationExcl=1`).** The key used to be set
+  only for a zero-price win (`hb_pb=0.00`), so a priced own campaign still had to beat the GAM floor
+  through the regular Prebid line items, and lost (Le Nouvelliste: 2.56 CHF below a 3.25 CHF floor,
+  0 of 32 delivered). Now any Xandr win whose creative is on the mediation-excluded list is tagged,
+  on banners and interstitials, as htag does on web. Nothing changes in GAM.
+- **Backend switch `mediationExclEnabled`.** A publisher config with `"mediationExclEnabled": false`
+  never sends `au_mediationExcl` (for a publisher whose own GAM sponsorships must not be
+  overbooked). Absent or `true` → on, so nothing changes until the backend sets it.
+- **The creative id comes from the Prebid Server response.** The SDK now reads the winning `crid`
+  from the raw response Prebid hands to `Prebid.shared.eventDelegate` (an app's own delegate is
+  still called), so most Xandr wins need no extra request. The Prebid cache lookup remains the
+  fallback after 200 ms; the 1 s bound is unchanged.
+
 ## 0.4.10
 
 - **Own campaigns can win in GAM on interstitials too (`au_mediationExcl=1`).** A zero-price Xandr win

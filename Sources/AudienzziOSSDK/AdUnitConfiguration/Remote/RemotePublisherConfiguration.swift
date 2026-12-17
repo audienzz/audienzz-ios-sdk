@@ -104,6 +104,11 @@ public struct RemotePublisherConfiguration: Codable {
     /// Events per analytics POST. Missing/invalid → 10; positive integers capped at 15.
     public let analyticsBatchSize: Int?
 
+    /// Backend switch for `au_mediationExcl=1` (own campaigns served above AdX and the GAM floors).
+    /// `false` → the key is never sent for this publisher (e.g. one whose own GAM sponsorships must
+    /// not be overbooked). Absent/nil → enabled.
+    public let mediationExclEnabled: Bool?
+
     enum CodingKeys: String, CodingKey {
         case id
         case sdkId
@@ -114,6 +119,7 @@ public struct RemotePublisherConfiguration: Codable {
         case smartRefreshV2
         case ppidEnabled
         case analyticsBatchSize
+        case mediationExclEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -134,5 +140,7 @@ public struct RemotePublisherConfiguration: Codable {
             (try? values.decode(String.self, forKey: .analyticsBatchSize))
                 .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         analyticsBatchSize = number.flatMap { $0 > 0 ? min(15, $0) : nil }
+        // A wrong type must never break publisher config or cached-config decoding: it means absent.
+        mediationExclEnabled = try? values.decodeIfPresent(Bool.self, forKey: .mediationExclEnabled)
     }
 }

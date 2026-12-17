@@ -75,21 +75,32 @@ reportable (values `true` / `false`) to break reports down by it.
 ## `au_mediationExcl` (own campaigns)
 
 Publisher self-bookings and other own campaigns (Xandr line items with priority >= 17, or
-roadblocks) bid at a price of zero, so Prebid sends `hb_pb=0.00` and the 0.00 Prebid line item
-loses to AdX in GAM. When the winning Prebid bid is a zero-price Xandr (`appnexus`) bid whose
-creative is on the mediation-excluded list, the SDK adds `au_mediationExcl=1` to the GAM request; a GAM
-sponsorship line item targeting `au_mediationExcl=1` (with `hb_size` creative targeting and the Prebid
-Universal Creative) then serves it above AdX. All `hb_*` keys are left as Prebid set them.
+roadblocks) win Xandr but can lose in GAM: at a price of zero (`hb_pb=0.00`) to AdX, and at any price
+to the GAM floor prices. When the winning Prebid bid is a Xandr (`appnexus`) bid whose creative is
+on the mediation-excluded list, **whatever its price**, the SDK adds `au_mediationExcl=1` to the GAM
+request (as htag does on web); a GAM sponsorship line item targeting `au_mediationExcl=1` (with
+`hb_size` creative targeting and the Prebid Universal Creative) then serves it above AdX and the
+floors. All `hb_*` keys are left as Prebid set them.
 
 - The list is the one htag uses for `excludedMediations.creativeIds`:
   `GET https://api.adnz.co/api/ws-appnexus-proxy/creatives/mediation-excluded` (JSON array of Xandr
   creative ids, global). Fetched at SDK configuration and refreshed every 30 minutes in the
   background (5 minutes after a failure), cached on disk.
-- Stock Prebid iOS does not expose the winning creative id on the original API, so it is read from the bid's Prebid cache entry
-  (`https://{hb_cache_host}{hb_cache_path}?uuid={hb_cache_id}` → `{"adm", "crid"}`). The lookup is made only for a zero-price
-  Xandr win and is bounded at 1 s; on timeout or error the request goes to GAM without the key.
+- Stock Prebid iOS does not expose the winning creative id on the original API. The SDK reads it
+  from the raw Prebid Server response, which Prebid hands to its event delegate
+  (`Prebid.shared.eventDelegate`; a delegate the app set earlier is still called), matching the
+  bid's `hb_cache_id`. That costs no request and normally arrives within milliseconds of the
+  auction. If it has not arrived after 200 ms, the id is read from the bid's Prebid cache entry
+  (`https://{hb_cache_host}{hb_cache_path}?uuid={hb_cache_id}` → `{"adm", "crid"}`). Only a Xandr
+  win waits; the whole lookup is bounded at 1 s, and on timeout or error the request goes to GAM
+  without the key.
 - Like `au_sdk`, the key is the SDK's: a publisher value is removed, and every request without an
   own-campaign win has it cleared.
+- Per publisher it can be switched off in the backend: `"mediationExclEnabled": false` at the top
+  level of the publisher config (`GET …/publishers/{id}`) means the key is never sent (and, on iOS,
+  no creative id lookup is made). Absent or `true` → on. The key changes delivery only where a GAM
+  line item targets it, so switching it off matters for a publisher whose own GAM sponsorships
+  would otherwise be overbooked.
 - Banners (`AUBannerView` and everything built on it) and interstitials (`AUInterstitialView`,
   `AURemoteConfigInterstitial`). An interstitial's GAM request waits for the same bounded lookup.
   Rewarded ads do not send it. Interstitials need their own sponsorship line item in GAM, on the
