@@ -96,6 +96,11 @@ floors. All `hb_*` keys are left as Prebid set them.
   without the key.
 - Like `au_sdk`, the key is the SDK's: a publisher value is removed, and every request without an
   own-campaign win has it cleared.
+- Per publisher it can be switched off in the backend: `"mediationExclEnabled": false` at the top
+  level of the publisher config (`GET …/publishers/{id}`) means the key is never sent (and, on iOS,
+  no creative id lookup is made). Absent or `true` → on. The key changes delivery only where a GAM
+  line item targets it, so switching it off matters for a publisher whose own GAM sponsorships
+  would otherwise be overbooked.
 - Banners (`AUBannerView` and everything built on it) and interstitials (`AUInterstitialView`,
   `AURemoteConfigInterstitial`). An interstitial's GAM request waits for the same bounded lookup.
   Rewarded ads do not send it. Interstitials need their own sponsorship line item in GAM, on the

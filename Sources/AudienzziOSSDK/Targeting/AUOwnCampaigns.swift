@@ -21,6 +21,9 @@ import GoogleMobileAds
 /// not arrived within `responseWait` is it read from the bid's Prebid cache entry
 /// (`{"adm": …, "crid": …}`), the same entry the Prebid Universal Creative later renders from. Both
 /// together are bounded by `lookupTimeout`; on any failure the GAM request goes out without the key.
+///
+/// A publisher config with `mediationExclEnabled: false` turns all of this off for that publisher:
+/// no lookup, and the key is always cleared.
 final class AUOwnCampaigns {
     static let shared = AUOwnCampaigns()
 
@@ -180,7 +183,7 @@ final class AUOwnCampaigns {
     /// once it arrives or `lookupTimeout` passes, whichever is first.
     func resolve(targeting: [AnyHashable: Any], completion: @escaping (Bool) -> Void) {
         refreshIfStale()
-        guard let lookup = lookup(targeting: targeting) else {
+        guard Audienzz.shared.isMediationExclEnabled, let lookup = lookup(targeting: targeting) else {
             completion(false)
             return
         }

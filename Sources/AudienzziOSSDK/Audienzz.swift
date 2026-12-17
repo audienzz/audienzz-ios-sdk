@@ -379,6 +379,20 @@ public class Audienzz: NSObject {
         backendPpidEnabled = ppidEnabled
     }
 
+    /// Whether `au_mediationExcl=1` may be sent for own campaigns. Backend-controlled
+    /// (`mediationExclEnabled` in the publisher config); absent → enabled. No app-facing setter.
+    internal var isMediationExclEnabled: Bool {
+        backendMediationExclEnabled ?? AudienzzRemoteConfig.shared.publisherConfig?.mediationExclEnabled ?? true
+    }
+
+    private var backendMediationExclEnabled: Bool?
+
+    /// Applies the publisher config's `mediationExclEnabled` switch, for bridges that fetch the
+    /// publisher config themselves (Flutter). Not part of the documented app-facing API.
+    public func applyBackendMediationExclConfig(enabled: Bool?) {
+        backendMediationExclEnabled = enabled
+    }
+
     /// For bridges that fetch publisher configuration themselves; not an app-facing override.
     public func applyBackendAnalyticsConfig(batchSize: Int?) {
         AUAnalyticsBatchSettings.shared.applyBackendConfig(batchSize)

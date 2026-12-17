@@ -44,6 +44,7 @@ final class OwnCampaignTargetingTests: AudienzzLifecycleTestCase {
         store.lookupTimeout = savedTimeout
         store.responseWait = savedResponseWait
         AUBidResponseCreatives.shared.reset()
+        Audienzz.shared.applyBackendMediationExclConfig(enabled: nil)
         store.setIds([], fetchedAt: .distantPast)
         super.tearDown()
     }
@@ -100,6 +101,28 @@ final class OwnCampaignTargetingTests: AudienzzLifecycleTestCase {
         let sent = gamRequest(prebid: Self.xandrTargeting(pb: "2.55"))
         XCTAssertEqual(sent?.customTargeting?["au_mediationExcl"] as? String, "1")
         XCTAssertEqual(sent?.customTargeting?["hb_pb"] as? String, "2.55", "Prebid's keys are untouched")
+    }
+
+    func testPublisherConfigCanTurnTheKeyOff() {
+        Audienzz.shared.applyBackendMediationExclConfig(enabled: false)
+        let off = gamRequest(prebid: Self.xandrTargeting(pb: "0.00"), publisher: ["au_mediationExcl": "1"])
+        XCTAssertNotNil(off, "the request must still reach GAM")
+        XCTAssertNil(off?.customTargeting?["au_mediationExcl"], "off: never sent, a publisher value included")
+        XCTAssertTrue(cacheRequests.isEmpty, "off: no creative id lookup")
+
+        Audienzz.shared.applyBackendMediationExclConfig(enabled: true)
+        XCTAssertEqual(gamRequest(prebid: Self.xandrTargeting(pb: "0.00"))?.customTargeting?["au_mediationExcl"] as? String, "1")
+    }
+
+    func testMediationExclEnabledDecodesAndDefaultsToOn() throws {
+        func decode(_ extra: String) throws -> RemotePublisherConfiguration {
+            let json = #"{"id":1,"prebidServer":{"url":"https://p","accountId":"a","statusUrl":"https://s"}\#(extra)}"#
+            return try JSONDecoder().decode(RemotePublisherConfiguration.self, from: Data(json.utf8))
+        }
+        XCTAssertNil(try decode("").mediationExclEnabled, "absent → nil, which the SDK treats as on")
+        XCTAssertEqual(try decode(#","mediationExclEnabled":false"#).mediationExclEnabled, false)
+        XCTAssertEqual(try decode(#","mediationExclEnabled":true"#).mediationExclEnabled, true)
+        XCTAssertNil(try decode(#","mediationExclEnabled":"nope""#).mediationExclEnabled, "a wrong type never breaks decoding")
     }
 
     func testNonXandrWinsSkipTheLookup() {
