@@ -5,6 +5,16 @@
 Audienzz iOS SDK
 ========
 
+## What's new in 0.4.12
+
+- **Lazy remote-config banners load at `prefetchDistanceDp` again.** A lazy slot within the
+  prefetch distance used to start its auction only once it was 20% on screen; it now starts right
+  away, as on Android (every RN and Flutter remote-config slot on iOS).
+- **A remote-config banner loaded before its ad config arrived loads once it does**, instead of
+  staying empty until the host calls `load` again.
+- **CocoaPods:** `pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.12'`
+  (trunk is read-only). Swift Package Manager: select `0.4.12`.
+
 ## What's new in 0.4.11
 
 - **Own campaigns are tagged whatever their price.** Any Xandr win whose creative is on the
@@ -59,14 +69,14 @@ Google Mobile Ads **app ID**. GAM ad-unit paths and Prebid placement IDs come fr
 
 ### 1. Install
 
-This guide targets iOS SDK **0.4.11**, with a minimum deployment target of **iOS 15.0**.
-Swift Package Manager: add `https://github.com/audienzz/audienzz-ios-sdk.git` and select `0.4.11`.
+This guide targets iOS SDK **0.4.12**, with a minimum deployment target of **iOS 15.0**.
+Swift Package Manager: add `https://github.com/audienzz/audienzz-ios-sdk.git` and select `0.4.12`.
 
 CocoaPods: trunk became read-only on 2026-12-02 and accepts no new versions, so 0.4.9 and later are
 not on trunk. Install the pod from its GitHub tag instead, in your app target in the `Podfile`:
 
 ```ruby
-pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.11'
+pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.12'
 ```
 
 Change the tag when you update. Versions up to 0.4.8 are still on trunk.

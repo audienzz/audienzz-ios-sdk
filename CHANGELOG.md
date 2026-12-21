@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.12
 
 - **Lazy remote-config banners load at `prefetchDistanceDp` again.** `AURemoteConfigBannerView`
   adds the banner to its container before `createAd` gives it a request. The first visibility check
