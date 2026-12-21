@@ -9,6 +9,11 @@
   distance did nothing on iOS (every RN and Flutter remote-config slot; Le Temps: 700 dp). The
   trigger now stays armed until the banner can act on it, and `createAd` re-evaluates it, so a
   banner within the distance starts loading right away. Android was not affected.
+- **A remote-config banner loaded before its ad config arrived loads once it does.**
+  `AURemoteConfigBannerView.load` did nothing when the config was not there yet (a first launch
+  with nothing cached, and a host that does not wait for the SDK's initialisation), and the slot
+  stayed empty until the host called `load` again. It now waits for the config and loads then;
+  `destroy()` ends the wait.
 
 ## 0.4.11
 

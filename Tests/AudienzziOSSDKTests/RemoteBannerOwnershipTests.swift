@@ -170,6 +170,57 @@ final class RemoteBannerOwnershipTests: AudienzzLifecycleTestCase {
                        "the first load after config arrives builds exactly one banner")
     }
 
+    func testALoadBeforeConfigArrivesBuildsTheBannerWhenItDoes() {
+        seedConfig(false)
+        let view = makeView()
+        load(view)
+        XCTAssertEqual(banners().count, 0, "control — no config, no banner")
+
+        seedConfig(true)
+        XCTAssertEqual(banners().count, 1,
+                       "the config arriving must build the banner: a mounted host does not call load again")
+
+        seedConfig(true)
+        load(view)
+        XCTAssertEqual(banners().count, 1, "a later config change or load must not add a second banner")
+    }
+
+    func testAnotherPlacementsConfigDoesNotEndTheWait() throws {
+        seedConfig(false)
+        let view = AURemoteConfigBannerView(adConfigId: "arrives-later")
+        load(view)
+        seedConfig(true)
+        XCTAssertEqual(banners().count, 0, "the configs changed, but this placement's is not among them")
+
+        let later = Data(Self.configJSON.replacingOccurrences(of: "remote-banner", with: "arrives-later").utf8)
+        AudienzzRemoteConfig.shared.setAdUnitConfigsForTesting(
+            try JSONDecoder().decode([RemoteAdConfiguration].self, from: later))
+        XCTAssertEqual(banners().count, 1)
+        view.destroy()
+    }
+
+    func testDestroyWhileWaitingForConfigBuildsNothing() {
+        seedConfig(false)
+        let view = makeView()
+        load(view)
+        view.destroy()
+        seedConfig(true)
+        XCTAssertEqual(banners().count, 0, "a destroyed owner must not come back when the config arrives")
+    }
+
+    func testAReleasedOwnerWaitingForConfigBuildsNothing() {
+        seedConfig(false)
+        weak var released: AURemoteConfigBannerView?
+        autoreleasepool {
+            let view = makeView()
+            load(view)
+            released = view
+        }
+        XCTAssertNil(released, "waiting for the config must not keep the owner alive")
+        seedConfig(true)
+        XCTAssertEqual(banners().count, 0)
+    }
+
     // MARK: - After disposal
 
     func testDestroyReleasesTheBannerAndLoadingAgainWorks() {
