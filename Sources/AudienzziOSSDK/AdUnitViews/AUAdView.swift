@@ -165,13 +165,17 @@ public class AUAdView: VisibleView, AUSlotTargetingOwner {
     internal dynamic func fetchRequest(_ gamRequest: GAMRequest) {}
     internal var isInitialAutorefresh: Bool = true
 
-    /// M8: re-run the lazy-load trigger after `createAd` has wired up the request.
-    /// Visibility is edge-triggered, so if the view became visible *before*
-    /// createAd ran (e.g. async remote-config setup), `detectVisible` already
-    /// fired and bailed on the nil request — leaving the slot permanently dead.
-    /// Calling it again here loads it if it's currently on screen.
+    /// M8: re-run the lazy-load triggers after `createAd` has wired up the request.
+    /// Both triggers are edge-triggered, so if the view entered the prefetch zone or became
+    /// visible *before* createAd ran (e.g. async remote-config setup, or a host that adds the
+    /// banner to the hierarchy before creating the ad), they already fired and bailed on the nil
+    /// request. Re-arming the prefetch trigger and evaluating again loads the slot as soon as it
+    /// is within `prefetchMarginPoints`, not only once it is ≥20% on screen.
     internal func loadIfAlreadyVisible() {
-        guard isLazyLoad, !isLazyLoaded, isViewCurrentlyVisible else { return }
+        guard isLazyLoad, !isLazyLoaded else { return }
+        rearmPrefetchZone()
+        evaluateVisibilitySoon()
+        guard !isLazyLoaded, isViewCurrentlyVisible else { return }
         detectVisible()
     }
 

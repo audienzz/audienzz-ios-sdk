@@ -76,6 +76,14 @@ public class VisibleView: UIView {
         checkIfFrameIsVisible()
     }
 
+    /// Evaluates the current geometry now, or right after the evaluation that is running.
+    ///
+    /// Unlike ``refreshVisibilityNow()``, a call made from inside a transition hook is not dropped
+    /// by the re-entrancy guard: it queues one recheck instead.
+    internal func evaluateVisibilitySoon() {
+        scrollGeometryChanged()
+    }
+
     // MARK: - Prefetch margin
 
     /// Distance in points before the view enters the viewport that triggers
@@ -91,8 +99,19 @@ public class VisibleView: UIView {
     ///   (`UITableView.prefetchDataSource` / `UICollectionView.isPrefetchingEnabled`).
     public var prefetchMarginPoints: CGFloat = 200
 
-    /// Tracks whether `onEnteredPrefetchZone()` has already fired. One-shot per view lifetime.
+    /// Tracks whether `onEnteredPrefetchZone()` has already fired. One-shot until
+    /// ``rearmPrefetchZone()`` re-arms it.
     private var hasFiredPrefetchZone: Bool = false
+
+    /// Lets `onEnteredPrefetchZone()` fire again on the next evaluation that finds the view in the
+    /// zone.
+    ///
+    /// For a hook that fired before the view could act on it: a banner is usually added to the
+    /// hierarchy (and so evaluated) before its request exists, and a spent trigger would then
+    /// leave the slot waiting for the ≥20% visibility fallback.
+    internal func rearmPrefetchZone() {
+        hasFiredPrefetchZone = false
+    }
 
     // MARK: - Distance to the visible area
 
@@ -150,7 +169,7 @@ public class VisibleView: UIView {
 
     /// Called once when the view enters the prefetch zone — i.e. when it comes within
     /// `prefetchMarginPoints` pt of the visible viewport. Fires before `onBecameVisible()`.
-    /// Override to start demand fetch early. One-shot per view lifetime.
+    /// Override to start demand fetch early. One-shot until ``rearmPrefetchZone()``.
     internal dynamic func onEnteredPrefetchZone() {}
 
     internal dynamic func onBecameVisible() {
