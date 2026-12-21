@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Lazy remote-config banners load at `prefetchDistanceDp` again.** `AURemoteConfigBannerView`
+  adds the banner to its container before `createAd` gives it a request. The first visibility check
+  fired the one-shot prefetch trigger at that moment, the banner could not load yet, and the trigger
+  was spent: the slot then started its auction only once it was ≥20% on screen, so the prefetch
+  distance did nothing on iOS (every RN and Flutter remote-config slot; Le Temps: 700 dp). The
+  trigger now stays armed until the banner can act on it, and `createAd` re-evaluates it, so a
+  banner within the distance starts loading right away. Android was not affected.
+- **A remote-config banner loaded before its ad config arrived loads once it does.**
+  `AURemoteConfigBannerView.load` did nothing when the config was not there yet (a first launch
+  with nothing cached, and a host that does not wait for the SDK's initialisation), and the slot
+  stayed empty until the host called `load` again. It now waits for the config and loads then;
+  `destroy()` ends the wait.
+
 ## 0.4.11
 
 - **Own campaigns are tagged whatever their price (`au_mediationExcl=1`).** The key used to be set

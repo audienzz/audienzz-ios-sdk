@@ -27,10 +27,13 @@ extension AUBannerView {
     /// Primary lazy-load trigger: fires `prefetchMarginPoints` pt before the view enters the
     /// viewport so the Prebid demand fetch completes by the time the ad is visible.
     override func onEnteredPrefetchZone() {
+        guard isLazyLoad, !isLazyLoaded else { return }
         // A banner whose page has been released must not load, even if it scrolls into range —
-        // its screen is no longer the one the user is on.
-        guard screenActive else { return }
-        guard isLazyLoad, !isLazyLoaded, let request = gamRequest as? AdManagerRequest else {
+        // its screen is no longer the one the user is on. Without a request (the view is in the
+        // hierarchy before `createAd`) it cannot load yet either. Either way the trigger stays
+        // armed: a spent one would leave the slot waiting until it is ≥20% on screen.
+        guard screenActive, let request = gamRequest as? AdManagerRequest else {
+            rearmPrefetchZone()
             return
         }
         #if DEBUG

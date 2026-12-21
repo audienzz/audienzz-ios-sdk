@@ -281,9 +281,13 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         guard var remoteConfig = AudienzzRemoteConfig.shared.remoteConfig(for: adConfigId) else {
             // Deliberately before any retirement: a momentarily missing config must not destroy a
             // banner that is working.
-            AULogEvent.logDebug("[AURemoteConfigBannerView] Remote config is nil")
+            AULogEvent.logDebug("[AURemoteConfigBannerView] \(adConfigId): no config yet, waiting")
+            waitForConfig(PendingLoad(
+                container: container, rootViewController: rootViewController, delegate: delegate, size: size
+            ))
             return
         }
+        stopWaitingForConfig()
 
         // Fit filter: from here on the config carries only the sizes that fit this slot, so every
         // use below (request sizes, Prebid primary size, placeholder height) sees the filtered list.
@@ -613,7 +617,57 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
     /// Releases the banner this view owns. Safe to call more than once, and safe to call when no
     /// banner was ever built. Leaves every other child of the container untouched.
     @objc public func destroy() {
+        stopWaitingForConfig()
         retireCurrentBanner(reason: "disposed")
+    }
+
+    // MARK: - Load before the ad config arrived
+
+    /// What the last `load` asked for while the ad config was not there yet. The host objects are
+    /// weak: this view does not own them.
+    private struct PendingLoad {
+        weak var container: UIView?
+        weak var rootViewController: UIViewController?
+        weak var delegate: GoogleMobileAds.BannerViewDelegate?
+        let size: CGSize?
+    }
+    private var pendingLoad: PendingLoad?
+    private var configObserver: NSObjectProtocol?
+
+    /// Loads again once the ad configs change and this placement's is among them.
+    ///
+    /// A `load` on a first launch (nothing cached) can run before the publisher's configs were
+    /// fetched: a host that does not wait for the SDK's initialisation, or a bridge that loads as
+    /// soon as its view is laid out. Without this the slot stayed empty until the host called
+    /// `load` again, which a mounted React Native view never does. The last request wins; a later
+    /// `load` that finds the config, and `destroy()`, end the wait.
+    @MainActor
+    private func waitForConfig(_ load: PendingLoad) {
+        pendingLoad = load
+        guard configObserver == nil else { return }
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .auAdUnitConfigsDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let pending = self.pendingLoad,
+                      AudienzzRemoteConfig.shared.remoteConfig(for: self.adConfigId) != nil else { return }
+                self.stopWaitingForConfig()
+                guard let container = pending.container,
+                      let rootViewController = pending.rootViewController else { return }
+                self.load(in: container, size: pending.size, rootViewController: rootViewController,
+                          delegate: pending.delegate)
+            }
+        }
+    }
+
+    private func stopWaitingForConfig() {
+        pendingLoad = nil
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
+    }
+
+    deinit {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
     }
 
     // MARK: - Private
