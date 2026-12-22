@@ -127,7 +127,10 @@ class AUBannerHandler: NSObject,
         restoreFromBlankIfNeeded()
         auBannerView?.startPlacementVisibility()
 
-        if let gamBannerView = bannerView as? AdManagerBannerView {
+        if auBannerView?.mediationOwnsFillSize?(bannerView) == true {
+            // A mediation partner (Teads) sizes the slot to its creative itself.
+            creativeSizer.mediationPartnerDidLoad()
+        } else if let gamBannerView = bannerView as? AdManagerBannerView {
             // Determine the actual rendered size using two sources:
             // 1. pendingGAMSize — when willChangeAdSizeTo preceded this callback.
             // 2. gamBannerView.adSize.size — for fixed-size creatives without a size callback.

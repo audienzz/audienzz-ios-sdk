@@ -345,9 +345,31 @@ public struct RemoteAdConfiguration: Codable {
     /// and Prebid; see ``AUSlotTargeting``). Entries that are not a string or a list of strings are
     /// dropped; a malformed field never fails the config.
     public let targeting: [String: [String]]?
+    /// Per-slot switches for the optional mediation partners (proposed backend contract), e.g.
+    /// `{"teads": {"enabled": false}}`. Read leniently: a malformed block never fails the config.
+    public let mediation: [String: MediationPartnerConfig]?
+
+    /// One partner's entry in `mediation`.
+    public struct MediationPartnerConfig: Codable {
+        /// `false` switches the partner off for the slot; `nil` (absent, or not a boolean) is on.
+        public let enabled: Bool?
+
+        private enum CodingKeys: String, CodingKey { case enabled }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            enabled = try? container.decodeIfPresent(Bool.self, forKey: .enabled)
+        }
+    }
+
+    /// `mediation.<partner>.enabled`, or `nil` when the ad config does not say. `nil` counts as on:
+    /// the app linking the partner's module is the opt-in, the ad config only switches a slot off.
+    public func mediationEnabled(_ partner: String) -> Bool? {
+        mediation?[partner]?.enabled
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case id, config, gamConfig, prebidConfig, targeting, anchorConfig
+        case id, config, gamConfig, prebidConfig, targeting, anchorConfig, mediation
     }
 
     public init(from decoder: Decoder) throws {
@@ -372,6 +394,18 @@ public struct RemoteAdConfiguration: Codable {
         let targeting = (try? container.decodeIfPresent([String: LossyStrings].self, forKey: .targeting))?
             .compactMapValues { $0.values.isEmpty ? nil : $0.values }
         self.targeting = targeting?.isEmpty == false ? targeting : nil
+        let mediation = (try? container.decodeIfPresent([String: LossyMediationPartner].self, forKey: .mediation))?
+            .compactMapValues(\.config)
+        self.mediation = mediation?.isEmpty == false ? mediation : nil
+    }
+
+    /// A partner entry that is not an object becomes `nil` instead of failing the block.
+    private struct LossyMediationPartner: Decodable {
+        let config: MediationPartnerConfig?
+
+        init(from decoder: Decoder) throws {
+            config = try? MediationPartnerConfig(from: decoder)
+        }
     }
 
     /// A string or a list of strings; anything else (and non-string list items) becomes empty.

@@ -117,6 +117,16 @@ final class AUPrebidCreativeSizer {
         }
     }
 
+    /// Google loaded a mediation partner's creative (Teads), which sizes the slot itself: this load
+    /// reports nothing, and any hold or clipping for a Prebid size ends.
+    func mediationPartnerDidLoad() {
+        googleLoaded = true
+        probing = false
+        heldSize = nil
+        prebidSize = nil
+        updateClipping()
+    }
+
     /// GAM's `Prebid` app event: the Prebid line item's creative rendered.
     func prebidDidRender() {
         prebidRendered = true

@@ -31,9 +31,10 @@ public final class AUSlotTargeting: NSObject {
     private var publisher: [String: Set<String>] = [:]
     private var sdk: [String: Set<String>] = [:]
 
-    /// Keys only the SDK sets on a slot: `au_bp` (slot width, rounded down to 10) and `au_sm` (the
-    /// matched size-mapping rule). Dropped from the remote and publisher layers.
-    public static let sdkOwnedKeys: Set<String> = ["au_bp", "au_sm"]
+    /// Keys only the SDK sets on a slot: `au_bp` (slot width, rounded down to 10), `au_sm` (the
+    /// matched size-mapping rule) and `au_teads` (Teads mediation on for the slot). Dropped from the
+    /// remote and publisher layers.
+    public static let sdkOwnedKeys: Set<String> = ["au_bp", "au_sm", "au_teads"]
 
     /// The key-values the next auction sends: both layers together, a key both set with the values
     /// of both (`position=wideboard_3` from the ad config and `position=top` from the publisher send

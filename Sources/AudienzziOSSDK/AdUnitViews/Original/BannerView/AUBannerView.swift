@@ -58,6 +58,11 @@ public class AUBannerView: AUAdView {
     }
     internal var pendingLoadReason: AURefreshRequestReason?
 
+    /// Asked when Google delivered a creative, before the banner sizes itself to it. Returns `true`
+    /// when a mediation partner (Teads) owns the slot's size for this creative, so the banner keeps
+    /// the partner's size instead of Google's `adSize`. Set by `AURemoteConfigBannerView`.
+    internal var mediationOwnsFillSize: ((GoogleMobileAds.BannerView) -> Bool)?
+
     // MARK: Slot continuation and refresh on return (remote-config owner)
 
     /// This banner replaces one its owner cleared (`clearDistanceDp`): the same slot, so its first
