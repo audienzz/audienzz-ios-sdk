@@ -14,7 +14,7 @@
  */
 
 import ObjectiveC.runtime
-@_spi(PBMInternal) import PrebidMobile
+import PrebidMobile
 import UIKit
 import GoogleMobileAds
 
@@ -817,20 +817,6 @@ extension AUBannerView {
             guard let k = key as? String, k.lowercased().hasSuffix("creative_id") else { continue }
             if let v = keyword(k, in: targeting), !v.isEmpty { return v }
         }
-        return nil
-    }
-
-    func getPrivateBidRequester(from object: AnyObject)
-        -> BidRequesterProtocol?
-    {
-        let objectClass: AnyClass = object_getClass(object)!
-
-        // Get the instance variable for "bidRequester"
-        if let ivar = class_getInstanceVariable(objectClass, "bidRequester") {
-            // Get the value of the instance variable
-            return object_getIvar(object, ivar) as? BidRequesterProtocol
-        }
-
         return nil
     }
     

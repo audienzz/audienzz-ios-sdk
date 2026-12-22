@@ -45,14 +45,4 @@ public class AUNativeEventTrackerResponse: NSObject {
         self.customdata = eventTracker.customdata
         self.ext = eventTracker.ext
     }
-
-    func unwrap() -> NativeEventTrackerResponse {
-        let eventTracker = NativeEventTrackerResponse()
-        eventTracker.event = self.event
-        eventTracker.method = self.method
-        eventTracker.url = self.url
-        eventTracker.customdata = self.customdata
-        eventTracker.ext = self.ext
-        return eventTracker
-    }
 }
