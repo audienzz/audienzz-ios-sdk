@@ -129,6 +129,18 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
     /// constraint the publisher put on their own container or on its other children.
     private var ownedConstraints: [NSLayoutConstraint] = []
 
+    // MARK: Mediation partners (optional modules, e.g. AudienzzTeads)
+
+    /// The partners attached to the current banner, each with its binding.
+    private var mediationBindings: [(partner: AUBannerMediationPartner, binding: AUMediationSlotBinding)] = []
+    /// `au_<partner>=1` for each attached partner: part of the slot's SDK layer.
+    private var mediationKeyValues: [String: String] = [:]
+    /// The size a partner gave the slot for its current creative.
+    private var partnerSize: CGSize?
+    /// A partner sized the slot since the current request went out. Counts the fill as the
+    /// partner's even when Google reports a custom event under a generic adapter class name.
+    private var partnerSizedThisLoad = false
+
     /// Identifies what an accepted load was for, so an identical repeat can be coalesced and a
     /// genuinely different one recognised as an intentional replacement.
     private struct LoadKey: Equatable {
@@ -462,7 +474,12 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         bannerView.resizeToPrebidCreative = remoteConfig.config.resizeToPrebidCreative ?? true
         bannerView.requestContext = requestContext
         slotTargeting.setRemote(remoteConfig.targeting)
-        slotTargeting.setSdk(Self.sizeKeyValues(fitBreakpoint: plan.fitBreakpoint, sizeMapping: plan.sizeMappingValue))
+        let partners = AUMediationPartners.active { remoteConfig.mediationEnabled($0) }
+        mediationKeyValues = Dictionary(
+            partners.map { (AUMediationPartners.targetingKey(for: $0), "1") }, uniquingKeysWith: { $1 }
+        )
+        slotTargeting.setSdk(Self.sizeKeyValues(fitBreakpoint: plan.fitBreakpoint, sizeMapping: plan.sizeMappingValue)
+            .merging(mediationKeyValues) { $1 })
         bannerView.slotTargeting = slotTargeting
         self.bannerView = bannerView
         // So the delivery trace reports the ad config the publisher configured, not the Prebid
@@ -498,6 +515,9 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
             adUnitId: remoteConfig.gamConfig.adUnitPath,
             gamView: gamBanner
         )
+
+        // Before createAd, which may issue the first request itself.
+        attachMediation(partners, gamBanner: gamBanner, bannerView: bannerView, generation: generation)
 
         // Before createAd: a stop requested while config was resolving must be in place before the
         // banner can issue its first request.
@@ -540,6 +560,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
                 ]
                 request.register(extras)
             }
+            self.partnerSizedThisLoad = false
+            self.mediationBindings.forEach { $0.binding.decorate(request) }
             self.loadGoogle(gamBanner, request)
         }
 
@@ -682,9 +704,11 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         ownedConstraints.removeAll()
         activeLoadKey = nil
         activePlan = nil
+        releaseMediation()
         guard let banner = bannerView else { return }
         AUAdTrace.log(placement: adConfigId, load: loadGeneration, event: .ownerRetired, detail: reason)
         banner.onLoadRequest = nil
+        banner.mediationOwnsFillSize = nil
         banner.onAdSizeChanged = nil
         // First: removing the banner below reports it detached, which is not a distance to act on.
         banner.distanceObserver = nil
@@ -795,6 +819,80 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         return (adjusted, rule)
     }
 
+    // MARK: - Mediation partners
+
+    /// Attaches the partners on for this ad config to the new banner.
+    @MainActor
+    private func attachMediation(_ partners: [AUBannerMediationPartner], gamBanner: AdManagerBannerView,
+                                 bannerView: AUBannerView, generation: Int) {
+        guard !partners.isEmpty else { return }
+        let slot = AURemoteMediationSlot(gamBannerView: gamBanner) { [weak self, weak gamBanner] heightForWidth in
+            guard let self, let gamBanner, self.loadGeneration == generation else { return }
+            self.applyPartnerSize(heightForWidth, gamBanner: gamBanner)
+        }
+        mediationBindings = partners.map { ($0, $0.attach(to: slot)) }
+        AUDiagnostics.log("mediation", "slot", [
+            ("slot", adConfigId), ("partners", partners.map(\.name).joined(separator: ",")),
+        ])
+        bannerView.mediationOwnsFillSize = { [weak self, weak gamBanner] filled in
+            guard let self, let gamBanner, self.loadGeneration == generation else { return false }
+            return self.mediationOwnsFill(filled, gamBanner: gamBanner)
+        }
+    }
+
+    /// Sizes the banner to a partner's creative: the container's full width, the height the
+    /// partner computes for it. A partner creative (Teads Media) has no fixed size: its aspect ratio
+    /// arrives with the ad and may change while it plays. Resized through `resize(_:)`: Google
+    /// reloads a banner whose frame is changed directly.
+    @MainActor
+    private func applyPartnerSize(_ heightForWidth: (CGFloat) -> CGFloat, gamBanner: AdManagerBannerView) {
+        guard let banner = bannerView else { return }
+        let containerWidth = activePlan?.container?.bounds.width ?? 0
+        let width = containerWidth > 0 ? containerWidth : banner.bounds.width
+        guard width > 0 else { return }
+        let size = CGSize(width: width, height: max(0, heightForWidth(width)).rounded())
+        partnerSize = size
+        partnerSizedThisLoad = true
+        gamBanner.resize(adSizeFor(cgSize: size))
+        banner.onAdSizeChanged?(size)
+        banner.setNeedsLayout()
+        AUDiagnostics.log("mediation", "resize", [
+            ("slot", adConfigId), ("width", Int(size.width)), ("height", Int(size.height)),
+        ])
+    }
+
+    /// Whether the creative Google just delivered is a partner's, which keeps the partner's size.
+    @MainActor
+    private func mediationOwnsFill(_ filled: GoogleMobileAds.BannerView, gamBanner: AdManagerBannerView) -> Bool {
+        let winner = AUMediationPartners.winner(of: filled.responseInfo)
+        let owns = winner != nil || partnerSizedThisLoad
+        let loaded = filled.responseInfo?.loadedAdNetworkResponseInfo
+        AUDiagnostics.log("mediation", "fill", [
+            ("slot", adConfigId),
+            ("source", winner?.name ?? (owns ? mediationBindings.first?.partner.name : loaded?.adSourceName)),
+            ("adapter", loaded?.adNetworkClassName),
+        ])
+        guard owns else {
+            partnerSize = nil
+            return false
+        }
+        if let partnerSize {
+            gamBanner.resize(adSizeFor(cgSize: partnerSize))
+            bannerView?.onAdSizeChanged?(partnerSize)
+            bannerView?.setNeedsLayout()
+        }
+        return true
+    }
+
+    /// Detaches the partners from the banner that is about to go.
+    private func releaseMediation() {
+        mediationBindings.forEach { $0.binding.unbind() }
+        mediationBindings = []
+        mediationKeyValues = [:]
+        partnerSize = nil
+        partnerSizedThisLoad = false
+    }
+
     /// `au_bp` when the fit filter or the size mapping is on, and `au_sm` when a size-mapping rule
     /// matched. SDK-owned (``AUSlotTargeting/sdkOwnedKeys``): the slot's SDK layer, so neither the ad
     /// config's `targeting` nor the publisher can add values under these names.
@@ -864,7 +962,8 @@ public class AURemoteConfigBannerView: VisibleView, AUSlotTargetingOwner {
         plan.fitBreakpoint = breakpoint
         activePlan = plan
         guard changed else { return }
-        slotTargeting.setSdk(Self.sizeKeyValues(fitBreakpoint: breakpoint, sizeMapping: plan.sizeMappingValue))
+        slotTargeting.setSdk(Self.sizeKeyValues(fitBreakpoint: breakpoint, sizeMapping: plan.sizeMappingValue)
+            .merging(mediationKeyValues) { $1 })
         if let request {
             var targeting = request.customTargeting ?? [:]
             targeting["au_bp"] = breakpoint

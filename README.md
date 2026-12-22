@@ -224,6 +224,14 @@ func scrollViewDidScroll(_ scrollView: UIScrollView) {
 - **Cells:** the ad lives in a host view the gallery owns; `embed` moves only that host, because
   removing an `AUBannerView` from its superview destroys it.
 
+#### Optional: Teads mediation
+
+Teads outstream video can fill remote banner slots through Ad Manager (custom event with Teads'
+adapter). Add `AudienzziOSSDK/Teads` (plus Teads' pods from git), call `AUTeads.register()` before
+`MobileAds.shared.start`, and set `AUTeads.articleUrl` per article. The SDK then sends `au_teads=1`,
+passes Teads its settings and sizes the slot to the Teads creative. Setup, Ad Manager and ad config:
+[docs/teads-mediation.md](docs/teads-mediation.md).
+
 ### 5. Show an interstitial
 
 Retain one owner per placement as a property of its presenting scope:

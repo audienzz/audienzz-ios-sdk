@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Teads mediation (optional).** Subspec `AudienzziOSSDK/Teads` (SPM: the package in `Teads/`)
+  with `AUTeads.register()`. Remote banner slots then send `au_teads=1`, add Teads' settings
+  (article URL, the banner view) to every request, and size the slot to the Teads creative's aspect
+  ratio, keeping it when Google completes the Teads load. The ad config switches it off per slot
+  with `mediation.teads.enabled = false`. Ad Manager setup: custom event `GADMAdapterTeadsBanner`
+  targeted at `au_teads=1`. See [docs/teads-mediation.md](docs/teads-mediation.md).
+- The podspec now has a default subspec `Core` (the whole SDK, as before); `pod 'AudienzziOSSDK'`
+  is unchanged.
+
 ## 0.4.12
 
 - **Lazy remote-config banners load at `prefetchDistanceDp` again.** `AURemoteConfigBannerView`
