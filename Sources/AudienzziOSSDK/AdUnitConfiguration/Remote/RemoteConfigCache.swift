@@ -22,6 +22,11 @@ final class RemoteConfigCache {
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 
+    /// Removes the cached configs (tests: model a first launch after install).
+    func clear() {
+        userDefaults.removeObject(forKey: remotePublisherConfigKey)
+    }
+
     func save(publisherConfig: RemotePublisherConfiguration, adUnitConfigs: [RemoteAdConfiguration]) {
         let cachedConfig = CachedConfig(
             adUnitConfigs: adUnitConfigs,
