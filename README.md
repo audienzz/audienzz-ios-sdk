@@ -5,6 +5,15 @@
 Audienzz iOS SDK
 ========
 
+## What's new in 0.4.13
+
+- **Swift Package Manager uses PrebidMobile 3.5.0**, which keeps one connection to the Prebid
+  server for all auctions instead of opening a new one each time. CocoaPods apps stay on Prebid
+  3.4.1 or lower (3.5.0 is not on CocoaPods); nothing changes for them.
+- **Builds against PrebidMobile 3.5.0.** A fresh SPM resolution no longer fails to compile.
+- **CocoaPods:** `pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.13'`
+  (trunk is read-only). Swift Package Manager: select `0.4.13`.
+
 ## What's new in 0.4.12
 
 - **Lazy remote-config banners load at `prefetchDistanceDp` again.** A lazy slot within the
@@ -69,14 +78,14 @@ Google Mobile Ads **app ID**. GAM ad-unit paths and Prebid placement IDs come fr
 
 ### 1. Install
 
-This guide targets iOS SDK **0.4.12**, with a minimum deployment target of **iOS 15.0**.
-Swift Package Manager: add `https://github.com/audienzz/audienzz-ios-sdk.git` and select `0.4.12`.
+This guide targets iOS SDK **0.4.13**, with a minimum deployment target of **iOS 15.0**.
+Swift Package Manager: add `https://github.com/audienzz/audienzz-ios-sdk.git` and select `0.4.13`.
 
 CocoaPods: trunk became read-only on 2026-12-02 and accepts no new versions, so 0.4.9 and later are
 not on trunk. Install the pod from its GitHub tag instead, in your app target in the `Podfile`:
 
 ```ruby
-pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.12'
+pod 'AudienzziOSSDK', :git => 'https://github.com/audienzz/audienzz-ios-sdk.git', :tag => '0.4.13'
 ```
 
 Change the tag when you update. Versions up to 0.4.8 are still on trunk.

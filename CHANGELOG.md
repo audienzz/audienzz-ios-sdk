@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.13
 
 - **Builds against PrebidMobile 3.5.0.** `Package.swift` allows `from: "3.3.1"`, so a fresh Swift
   Package Manager resolution (any new SPM app) picked 3.5.0 and the SDK failed to compile. The
@@ -15,7 +15,7 @@
 - **Swift Package Manager requires PrebidMobile 3.5.0.** 3.5.0 reuses one `URLSession`, so
   auctions share the connection to the Prebid server (3.4.1 opened a new one per auction, about
   0.2 s each in Le Temps captures). The podspec's `~> 3.3` stays: Prebid 3.5.0 ships no podspec and
-  CocoaPods trunk ends at 3.4.1, so CocoaPods apps (React Native, Flutter) stay on 3.4.1.
+  CocoaPods trunk ends at 3.4.1, so CocoaPods apps (React Native, Flutter) get at most 3.4.1.
 
 ## 0.4.12
 
