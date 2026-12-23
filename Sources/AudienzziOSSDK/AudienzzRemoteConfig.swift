@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Network
 
 public enum AudienzzRemoteConfigError: Error {
     case missingRemoteUrl
@@ -17,6 +18,8 @@ public class AudienzzRemoteConfig: NSObject {
     public static let shared = AudienzzRemoteConfig()
 
     private let remoteConfigCache: RemoteConfigCache
+    /// Test seam: tests stub the network through their own session.
+    internal var fetcher: RemoteConfigFetcher = .shared
 
     // MARK: - Properties
 
@@ -66,11 +69,11 @@ public class AudienzzRemoteConfig: NSObject {
         AULogEvent.logDebug("Audienzz Remote Config started fetching new config")
 
         do {
-            let publisherConfig = try await RemoteConfigFetcher.shared.fetchPublisherConfig(
+            let publisherConfig = try await fetcher.fetchPublisherConfig(
                 remoteUrl: remoteUrl,
                 publisherId: publisherId
             )
-            let adUnitConfigs = try await RemoteConfigFetcher.shared.fetchAdUnitConfigs(
+            let adUnitConfigs = try await fetcher.fetchAdUnitConfigs(
                 remoteUrl: remoteUrl,
                 publisherId: publisherId
             )
@@ -96,6 +99,101 @@ public class AudienzzRemoteConfig: NSObject {
             
             AULogEvent.logDebug("Audienzz Remote Config using stale cached config")
         }
+    }
+
+    // MARK: - Recovery (first launch without network)
+
+    /// Retries the fetch while the first launch has no config at all (offline, or the request
+    /// failed with no cache). Before, nothing fetched again until the next app start, so no remote
+    /// ad loaded for the whole session. Main thread only.
+    private var recoveryTask: Task<Void, Never>?
+    private var pathMonitor: NWPathMonitor?
+    /// Set by ``pathMonitor`` when the network is back; the recovery loop then retries at once.
+    private var networkCameBack = false
+
+    /// Delays between recovery attempts, in seconds; the last one repeats. Overridden by tests.
+    internal var recoveryDelays: [TimeInterval] = [5, 15, 30, 60, 120, 300]
+
+    /// Whether the first fetch failed without a cache and the SDK is still trying.
+    internal var isRecoveringConfig: Bool { recoveryTask != nil }
+
+    /// Fetches again until a publisher config arrives, then calls `onRecovered` once on the main
+    /// thread. A successful fetch also posts ``Notification.Name/auAdUnitConfigsDidChange``, so
+    /// remote banners waiting for their config load. No-op if a recovery is already running.
+    @MainActor
+    internal func startRecovery(onRecovered: @escaping @MainActor (RemotePublisherConfiguration) -> Void) {
+        guard recoveryTask == nil, publisherConfig == nil else { return }
+        AULogEvent.logDebug("Audienzz Remote Config: no config after the first fetch — retrying in the background")
+        networkCameBack = false
+        let monitor = NWPathMonitor()
+        var wasSatisfied: Bool?
+        monitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
+            DispatchQueue.main.async {
+                // Only a change to "satisfied" counts, not the first report.
+                if satisfied, wasSatisfied == false { self?.networkCameBack = true }
+                wasSatisfied = satisfied
+            }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
+        pathMonitor = monitor
+
+        recoveryTask = Task { @MainActor [weak self] in
+            var attempt = 0
+            while let self, !Task.isCancelled {
+                let delays = self.recoveryDelays
+                let wait = delays[min(attempt, delays.count - 1)]
+                await self.waitForRetry(seconds: wait)
+                attempt += 1
+                AULogEvent.logDebug("Audienzz Remote Config: retry \(attempt)")
+                try? await self.fetchPublisherConfig()
+                guard let config = self.publisherConfig else { continue }
+                AULogEvent.logDebug("Audienzz Remote Config: config arrived on retry \(attempt)")
+                self.stopRecovery()
+                onRecovered(config)
+                return
+            }
+        }
+    }
+
+    /// Sleeps up to `seconds`, waking early when the network comes back.
+    @MainActor
+    private func waitForRetry(seconds: TimeInterval) async {
+        let tick: TimeInterval = 0.25
+        var waited: TimeInterval = 0
+        while waited < seconds, !Task.isCancelled {
+            if networkCameBack {
+                networkCameBack = false
+                return
+            }
+            try? await Task.sleep(nanoseconds: UInt64(tick * 1_000_000_000))
+            waited += tick
+        }
+    }
+
+    @MainActor
+    private func stopRecovery() {
+        recoveryTask = nil
+        pathMonitor?.cancel()
+        pathMonitor = nil
+    }
+
+    /// Test seam: a first launch after install, with no config in memory or in the cache.
+    @MainActor
+    internal func resetForTesting() {
+        recoveryTask?.cancel()
+        stopRecovery()
+        remoteConfigCache.clear()
+        publisherConfig = nil
+        adUnitConfigs = nil
+        fetcher = .shared
+        recoveryDelays = [5, 15, 30, 60, 120, 300]
+    }
+
+    /// Test seam: what the network monitor does when the network comes back.
+    @MainActor
+    internal func simulateNetworkBackForTesting() {
+        networkCameBack = true
     }
 
     public func remoteConfig(for adConfigId: String) -> RemoteAdConfiguration? {

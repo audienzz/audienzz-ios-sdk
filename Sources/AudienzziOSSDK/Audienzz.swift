@@ -155,9 +155,26 @@ public class Audienzz: NSObject {
                 serverURL: customPrebidServerURL,
                 gadMobileAdsVersion: gadMobileAdsVersion,
             )
+            // Keep fetching; once the config arrives, apply it as if it had been there at init.
+            // Remote banners waiting for their ad config load on the same fetch.
+            await AudienzzRemoteConfig.shared.startRecovery { [weak self] config in
+                AULogEvent.logDebug("Audienzz Remote Config arrived after init — applying it")
+                self?.applyConfiguredSdkId(config)
+                self?.applyRemotePublisherConfig(config, gadMobileAdsVersion: gadMobileAdsVersion)
+            }
             return
         }
 
+        applyRemotePublisherConfig(publisherConfig, gadMobileAdsVersion: gadMobileAdsVersion)
+    }
+
+    /// Sets up Prebid from the publisher config (account, status URL, GAM volume, schain, ortb) and
+    /// initializes it with the config's server. At init, and again when the config only arrives
+    /// after a first launch without network (`initializeSDK` then switches Prebid to that server).
+    private func applyRemotePublisherConfig(
+        _ publisherConfig: RemotePublisherConfiguration,
+        gadMobileAdsVersion: String?
+    ) {
         setupRemotePrebid(
             AudienzzRemoteConfig.shared.publisherId ?? "1",
             prebidServerAccountId: publisherConfig.prebidServer.accountId,

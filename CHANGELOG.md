@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **First launch without network recovers when the network returns.** With no cached config and a
+  failed first fetch (offline, flaky network), the SDK never fetched again until the next app
+  start, so no remote ad loaded for the whole session. It now retries in the background (after 5,
+  15, 30, 60, 120 s, then every 5 min, and at once when `NWPathMonitor` sees the network come
+  back), then sets up Prebid with the publisher config; remote banners waiting for their ad config
+  load on the same fetch (`auAdUnitConfigsDidChange`).
+
 ## 0.4.13
 
 - **Builds against PrebidMobile 3.5.0.** `Package.swift` allows `from: "3.3.1"`, so a fresh Swift
