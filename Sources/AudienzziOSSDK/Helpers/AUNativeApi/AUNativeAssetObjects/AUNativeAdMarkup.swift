@@ -88,27 +88,4 @@ public class AUNativeAdMarkup: NSObject {
         self.privacy = nativeAdMarkup.privacy
         self.ext = nativeAdMarkup.ext
     }
-
-    func unwrap() -> NativeAdMarkup {
-        let nativeAdMarkup = NativeAdMarkup()
-
-        nativeAdMarkup.version = self.version
-        nativeAdMarkup.assets = self.assets?.compactMap { $0.unwrap() }
-        nativeAdMarkup.assetsurl = self.assetsurl
-        nativeAdMarkup.dcourl = self.dcourl
-
-        if let link = self.link {
-            nativeAdMarkup.link = link.unwrap()
-        }
-
-        nativeAdMarkup.imptrackers = self.imptrackers
-        nativeAdMarkup.eventtrackers = self.eventtrackers?.compactMap {
-            $0.unwrap()
-        }
-
-        nativeAdMarkup.privacy = self.privacy
-        nativeAdMarkup.ext = self.ext
-
-        return nativeAdMarkup
-    }
 }

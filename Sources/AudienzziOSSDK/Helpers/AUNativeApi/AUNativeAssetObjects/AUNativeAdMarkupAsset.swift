@@ -67,31 +67,4 @@ public class AUNativeAdMarkupAsset: NSObject {
 
         self.ext = adMarkup.ext
     }
-
-    func unwrap() -> NativeAdMarkupAsset {
-        let adMarkup = NativeAdMarkupAsset()
-
-        adMarkup.id = self.id
-        adMarkup.required = self.required
-
-        if let title = self.title {
-            adMarkup.title = title.unwrap()
-        }
-
-        if let image = self.img {
-            adMarkup.img = image.unwrap()
-        }
-
-        if let data = self.data {
-            adMarkup.data = data.unwrap()
-        }
-
-        if let link = self.link {
-            adMarkup.link = link.unwrap()
-        }
-
-        adMarkup.ext = self.ext
-
-        return adMarkup
-    }
 }

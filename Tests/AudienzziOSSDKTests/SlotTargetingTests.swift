@@ -1,7 +1,7 @@
 import XCTest
 import UIKit
 import GoogleMobileAds
-import PrebidMobile
+@testable import PrebidMobile
 @testable import AudienzziOSSDK
 
 /// Per-slot key-values (`position = wideboard_3`): GAM gets them between the global targeting and

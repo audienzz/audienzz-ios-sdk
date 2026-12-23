@@ -39,13 +39,4 @@ public class AUNativeTitle: NSObject {
     public override init() {
         super.init()
     }
-
-    internal func unwrap() -> NativeTitle {
-        let title = NativeTitle()
-        title.text = self.text
-        title.length = self.length
-        title.ext = self.ext
-
-        return title
-    }
 }

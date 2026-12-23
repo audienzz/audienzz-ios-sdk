@@ -46,16 +46,4 @@ public class AUNativeImage: NSObject {
         self.height = image.height
         self.ext = image.ext
     }
-
-    func unwrap() -> NativeImage {
-        let nativeImage = NativeImage()
-
-        nativeImage.type = self.type
-        nativeImage.url = self.url
-        nativeImage.width = self.width
-        nativeImage.height = self.height
-        nativeImage.ext = self.ext
-
-        return nativeImage
-    }
 }

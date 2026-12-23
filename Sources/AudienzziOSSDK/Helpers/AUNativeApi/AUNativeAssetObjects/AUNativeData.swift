@@ -41,13 +41,4 @@ public class AUNativeData: NSObject {
         self.value = data.value
         self.ext = data.ext
     }
-
-    func unwrap() -> NativeData {
-        let nativeData = NativeData()
-        nativeData.type = self.type
-        nativeData.length = self.length
-        nativeData.value = self.value
-        nativeData.ext = self.ext
-        return nativeData
-    }
 }

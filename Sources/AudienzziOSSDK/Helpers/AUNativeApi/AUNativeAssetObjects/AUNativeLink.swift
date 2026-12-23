@@ -38,13 +38,4 @@ public class AUNativeLink: NSObject {
         self.fallback = link.fallback
         self.ext = link.ext
     }
-
-    func unwrap() -> NativeLink {
-        let nativeLink = NativeLink()
-        nativeLink.url = self.url
-        nativeLink.clicktrackers = self.clicktrackers
-        nativeLink.fallback = self.fallback
-        nativeLink.ext = self.ext
-        return nativeLink
-    }
 }

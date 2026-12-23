@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Builds against PrebidMobile 3.5.0.** `Package.swift` allows `from: "3.3.1"`, so a fresh Swift
+  Package Manager resolution (any new SPM app) picked 3.5.0 and the SDK failed to compile. The
+  repo's own `Package.resolved` pins 3.3.1, so local builds never showed it. Prebid 3.5 made the
+  no-argument initialisers of `NativeTitle`, `NativeImage`, `NativeData`,
+  `NativeEventTrackerResponse` and `NativeAdMarkupAsset` internal and dropped
+  `BidRequesterProtocol` from its `PBMInternal` SPI. Nothing in the SDK used the code that needed
+  them: the internal `unwrap()` methods of the `AUNative*` response wrappers (they read Prebid's
+  objects through their initialisers, which only need the public properties) and an unused
+  `getPrivateBidRequester` helper. Both are removed, along with the `@_spi(PBMInternal)` import.
+  The public API does not change. Verified against 3.3.1, 3.4.1 and 3.5.0.
+- **Swift Package Manager requires PrebidMobile 3.5.0.** 3.5.0 reuses one `URLSession`, so
+  auctions share the connection to the Prebid server (3.4.1 opened a new one per auction, about
+  0.2 s each in Le Temps captures). The podspec's `~> 3.3` stays: Prebid 3.5.0 ships no podspec and
+  CocoaPods trunk ends at 3.4.1, so CocoaPods apps (React Native, Flutter) stay on 3.4.1.
+
 ## 0.4.12
 
 - **Lazy remote-config banners load at `prefetchDistanceDp` again.** `AURemoteConfigBannerView`
