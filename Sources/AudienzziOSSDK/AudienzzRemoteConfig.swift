@@ -34,9 +34,17 @@ public class AudienzzRemoteConfig: NSObject {
     /// set up before the first config arrived (an anchor attached at launch) can load then.
     private(set) var adUnitConfigs: [RemoteAdConfiguration]? {
         didSet {
-            let post = { NotificationCenter.default.post(name: .auAdUnitConfigsDidChange, object: self) }
-            if Thread.isMainThread { post() } else { DispatchQueue.main.async(execute: post) }
+            if !holdsConfigsDidChange { postConfigsDidChange() }
         }
+    }
+
+    /// Set while the recovery fetches: views must not load before the publisher config is applied
+    /// to Prebid, so the recovery posts the change itself, after applying it.
+    private var holdsConfigsDidChange = false
+
+    private func postConfigsDidChange() {
+        let post = { NotificationCenter.default.post(name: .auAdUnitConfigsDidChange, object: self) }
+        if Thread.isMainThread { post() } else { DispatchQueue.main.async(execute: post) }
     }
 
     private override init() {
@@ -118,8 +126,9 @@ public class AudienzzRemoteConfig: NSObject {
     internal var isRecoveringConfig: Bool { recoveryTask != nil }
 
     /// Fetches again until a publisher config arrives, then calls `onRecovered` once on the main
-    /// thread. A successful fetch also posts ``Notification.Name/auAdUnitConfigsDidChange``, so
-    /// remote banners waiting for their config load. No-op if a recovery is already running.
+    /// thread and only after it posts ``Notification.Name/auAdUnitConfigsDidChange``, so remote
+    /// banners waiting for their config load with the publisher config already applied. No-op if a
+    /// recovery is already running.
     @MainActor
     internal func startRecovery(onRecovered: @escaping @MainActor (RemotePublisherConfiguration) -> Void) {
         guard recoveryTask == nil, publisherConfig == nil else { return }
@@ -146,11 +155,16 @@ public class AudienzzRemoteConfig: NSObject {
                 await self.waitForRetry(seconds: wait)
                 attempt += 1
                 AULogEvent.logDebug("Audienzz Remote Config: retry \(attempt)")
+                self.holdsConfigsDidChange = true
                 try? await self.fetchPublisherConfig()
+                self.holdsConfigsDidChange = false
                 guard let config = self.publisherConfig else { continue }
                 AULogEvent.logDebug("Audienzz Remote Config: config arrived on retry \(attempt)")
                 self.stopRecovery()
+                // Prebid first, then the views waiting for their ad config: their first auction
+                // must carry the publisher's account and schain, not the defaults.
                 onRecovered(config)
+                self.postConfigsDidChange()
                 return
             }
         }

@@ -56,8 +56,14 @@ final class ConfigRecoveryTests: XCTestCase {
         let posted = expectation(forNotification: .auAdUnitConfigsDidChange, object: nil)
         posted.assertForOverFulfill = false
         var accountId: String?
+        var events: [String] = []
+        let observer = NotificationCenter.default.addObserver(
+            forName: .auAdUnitConfigsDidChange, object: nil, queue: .main
+        ) { _ in events.append("configsDidChange") }
+        defer { NotificationCenter.default.removeObserver(observer) }
         remote.startRecovery { config in
             accountId = config.prebidServer.accountId
+            events.append("recovered")
             recovered.fulfill()
         }
         XCTAssertTrue(remote.isRecoveringConfig)
@@ -68,6 +74,8 @@ final class ConfigRecoveryTests: XCTestCase {
         StubProtocol.online = true
         await fulfillment(of: [recovered, posted], timeout: 5)
         XCTAssertEqual(accountId, "4242")
+        XCTAssertEqual(events, ["recovered", "configsDidChange"],
+                       "views waiting for a config must load only after Prebid has the publisher config")
         XCTAssertFalse(remote.isRecoveringConfig, "stops once the config is there")
     }
 
